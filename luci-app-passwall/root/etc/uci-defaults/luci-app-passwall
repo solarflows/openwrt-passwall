@@ -101,6 +101,7 @@ for sid in $(uci show passwall | grep "=acl_rule" | cut -d '.' -sf 2 | cut -d '=
 	uci -q delete "passwall.${sid}.udp_node"
 done
 
+# 上游：代理模式预设迁移（保持默认 custom，避免覆盖既有分流配置）
 if ! uci -q get 'passwall.@global[0].proxy_mode_preset' >/dev/null 2>&1; then
 	uci -q set 'passwall.@global[0].proxy_mode_preset=custom'
 fi
@@ -110,6 +111,9 @@ for sid in $(uci show passwall | grep "=acl_rule" | cut -d '.' -sf 2 | cut -d '=
 		uci -q set "passwall.${sid}.proxy_mode_preset=custom"
 	fi
 done
+
+# 自研：确保 global_optimize 段存在（psw_custom / smartdns 优化开关的宿主节）
+uci -q get passwall.@global_optimize[0] >/dev/null || uci -q add passwall global_optimize >/dev/null
 
 uci -q commit passwall
 
