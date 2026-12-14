@@ -62,6 +62,12 @@ permissions:
   contents: write
   actions: write
 
+# 同一目标引用上只允许一个编译在跑，避免并发上传同一 release 产物。
+# 不取消进行中的运行：编译耗时且产物直接进入 release。
+concurrency:
+  group: compile-${{ inputs.target_ref || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   job_check:
     name: Check Version

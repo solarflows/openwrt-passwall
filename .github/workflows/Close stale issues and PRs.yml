@@ -1,7 +1,13 @@
 name: "Close stale issues and PRs"
+# 定时触发已统一迁移到白虎面板（Baihu Panel），此处不再保留 schedule。
+# 由面板按需调度（workflow_dispatch）。
 on:
-  schedule:
-    - cron: "30 1 * * *"
+  workflow_dispatch:
+
+# 该任务本身是幂等的，多次触发无副作用，但依旧避免并发重复扫描。
+concurrency:
+  group: close-stale
+  cancel-in-progress: false
 
 jobs:
   stale:

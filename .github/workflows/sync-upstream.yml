@@ -1,8 +1,7 @@
 name: "Sync Upstream and Rebase Main"
 
+# 定时触发已统一迁移到白虎面板（Baihu Panel），此处不再保留 schedule，避免双触发。
 on:
-  schedule:
-    - cron: '0 */6 * * *'
   workflow_dispatch:
     inputs:
       force_sync:
@@ -14,6 +13,11 @@ on:
 permissions:
   contents: write
   actions: write
+
+# 同一时刻只允许一个上游同步在跑；不取消进行中的运行，后来的排队等待。
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
 
 jobs:
   sync_and_rebase:
