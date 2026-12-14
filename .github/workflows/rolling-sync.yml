@@ -1,8 +1,8 @@
 name: "Rolling Sync and Rebase"
 
+# 定时触发已统一迁移到白虎面板（Baihu Panel），此处不再保留 schedule，避免双触发。
+# 仅保留手动/面板调度入口。
 on:
-  schedule:
-    - cron: '30 */6 * * *'
   workflow_dispatch:
     inputs:
       force_rebase:
@@ -19,6 +19,11 @@ on:
 permissions:
   contents: write
   actions: write
+
+# 同一时刻只允许一个 rolling 变基在跑；不取消进行中的运行，后来的排队等待。
+concurrency:
+  group: rolling-sync
+  cancel-in-progress: false
 
 jobs:
   sync_rolling:
