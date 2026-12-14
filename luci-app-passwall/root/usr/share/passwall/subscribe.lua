@@ -2223,7 +2223,12 @@ local function get_node_fingerprint(node_list)
 			node.xhttp_path or "",
 			node.grpc_serviceName or "",
 			node.flow or "",
-			node.fingerprint or ""
+			node.fingerprint or "",
+			-- 节点域名解析策略会写入 outbound（util_sing-box/util_xray 的 domain_resolver），
+			-- 属于实际出站配置而非展示元数据，必须参与指纹比对
+			node.domain_resolver or "",
+			node.domain_resolver_dns or "",
+			node.domain_resolver_dns_https or ""
 		}
 		-- 清洗 remarks 中的动态流量与日期信息后参与指纹
 		local clean_remarks = (node.remarks or ""):gsub("%s+", "")
