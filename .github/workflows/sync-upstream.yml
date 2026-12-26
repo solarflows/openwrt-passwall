@@ -72,7 +72,7 @@ jobs:
 
           resolve_makefile() {
             [ ! -f "luci-app-passwall/Makefile" ] && return 1
-            python3 -c 'import re, sys; p = "luci-app-passwall/Makefile"; c = open(p, "r", encoding="utf-8").read(); m_v = re.search(r"PKG_VERSION\s*:=\s*([^\n\r]+)", c); rels = [int(x) for x in re.findall(r"PKG_RELEASE\s*:=\s*(\d+)", c)]; max_rel = max(rels) if rels else 1; ver = m_v.group(1).strip() if m_v else "26.10.29"; c = re.sub(r"<{7}.*?>{7}[^\n]*", f"PKG_RELEASE:={max_rel}", c, flags=re.S); c = re.sub(r"PKG_NAME:=\s*([^\n\r]*)\n+(?:PKG_VERSION:=[^\n\r]+\n+)*PKG_RELEASE:=(\d+)", lambda m: f"PKG_NAME:=luci-app-passwall\nPKG_VERSION:={ver}\nPKG_RELEASE:={max_rel}", c); sys.exit(0 if open(p, "w", encoding="utf-8").write(c) else 1)'
+            python3 -c 'import re, sys; p = "luci-app-passwall/Makefile"; c = open(p, "r", encoding="utf-8").read(); vers = [v.strip() for v in re.findall(r"PKG_VERSION\s*:=\s*([^\n\r]+)", c)]; ver = max(vers, key=lambda s: tuple(int(x) if x.isdigit() else 0 for x in s.split("."))) if vers else "26.10.29"; rels = [int(x) for x in re.findall(r"PKG_RELEASE\s*:=\s*(\d+)", c)]; max_rel = max(rels) if rels else 1; c = re.sub(r"<{7}.*?>{7}[^\n]*", f"PKG_VERSION:={ver}\nPKG_RELEASE:={max_rel}", c, flags=re.S); c = re.sub(r"PKG_NAME:=\s*([^\n\r]*)\n+(?:PKG_VERSION:=[^\n\r]+\n+)*PKG_RELEASE:=(\d+)", lambda m: f"PKG_NAME:=luci-app-passwall\nPKG_VERSION:={ver}\nPKG_RELEASE:={max_rel}", c); sys.exit(0 if open(p, "w", encoding="utf-8").write(c) else 1)'
           }
 
           if ! git merge --no-edit -m "merge: sync upstream ($SHORT_SHA)" upstream_remote/main; then
@@ -135,19 +135,16 @@ jobs:
             fi
           fi
 
-          # Auto-bump PKG_RELEASE if current Makefile version matches or lags behind latest GitHub release
+          # Auto-bump PKG_RELEASE to keep the monotonic downstream sequence even across upstream version bumps
           REMOTE_TAG=$(gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name' 2>/dev/null || echo "")
-          CUR_VER=$(awk -F ':=' '/^PKG_VERSION:=/ {gsub(/[ \t\r\n]/, "", $2); print $2}' luci-app-passwall/Makefile)
           CUR_REL=$(awk -F ':=' '/^PKG_RELEASE:=/ {gsub(/[ \t\r\n]/, "", $2); print $2}' luci-app-passwall/Makefile)
-          if [ -n "$REMOTE_TAG" ] && [ "${REMOTE_TAG%-*}" = "$CUR_VER" ]; then
-            REMOTE_REL="${REMOTE_TAG##*-}"
-            if [ "$CUR_REL" -le "$REMOTE_REL" ] 2>/dev/null; then
-              NEXT_REL=$((REMOTE_REL + 1))
-              sed -i "s/^PKG_RELEASE:=.*/PKG_RELEASE:=${NEXT_REL}/" luci-app-passwall/Makefile
-              git add luci-app-passwall/Makefile
-              git commit -m "build: bump PKG_RELEASE to ${NEXT_REL} for upstream sync"
-              echo "Auto-bumped PKG_RELEASE to ${NEXT_REL} (previous release: ${REMOTE_TAG})."
-            fi
+          REMOTE_REL="${REMOTE_TAG##*-}"
+          if [ -n "$REMOTE_TAG" ] && printf '%s' "$REMOTE_REL" | grep -Eq '^[0-9]+$' && [ "$CUR_REL" -le "$REMOTE_REL" ] 2>/dev/null; then
+            NEXT_REL=$((REMOTE_REL + 1))
+            sed -i "s/^PKG_RELEASE:=.*/PKG_RELEASE:=${NEXT_REL}/" luci-app-passwall/Makefile
+            git add luci-app-passwall/Makefile
+            git commit -m "build: bump PKG_RELEASE to ${NEXT_REL} for upstream sync"
+            echo "Auto-bumped PKG_RELEASE to ${NEXT_REL} (previous release: ${REMOTE_TAG})."
           fi
 
           echo "Sync completed successfully."
@@ -165,4 +162,4 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "Triggering Auto compile workflow for main branch..."
-          gh workflow run "Auto compile with openwrt sdk" --ref main || echo "::warning::Failed to trigger compile workflow"
+          gh workflow run "Auto compile with openwrt sdk" --ref main || { echo "::error::Failed to trigger compile workflow"; exit 1; }

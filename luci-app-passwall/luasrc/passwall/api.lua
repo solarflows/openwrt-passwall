@@ -235,6 +235,10 @@ function exec_call_as_gid(cmd, gid)
 	return status == "exited" and code or 255, trim(out)
 end
 
+function exec_call_as_direct(cmd)
+	return exec_call_as_gid(cmd, DIRECT_GID)
+end
+
 function base64Decode(text)
 	if type(text) ~= "string" then return "" end
 	local encoded = text:gsub("%z", ""):gsub("%c", ""):gsub("_", "/"):gsub("-", "+"):gsub("=+$", "")
@@ -345,7 +349,7 @@ function resolve_domain(domain, dns)
 	end
 	local rc, result
 	for _, dns_server in ipairs(dns_servers) do
-		rc, result = exec_call_as_gid("LC_ALL=C busybox nslookup " .. util.shellquote(domain) .. " " .. util.shellquote(dns_server), DIRECT_GID)
+		rc, result = exec_call_as_direct("LC_ALL=C busybox nslookup " .. util.shellquote(domain) .. " " .. util.shellquote(dns_server))
 		local ips, seen, answer = {}, {}, false
 		for line in result:gmatch("[^\r\n]+") do
 			if line:match("^%s*Name:") then answer = true end
@@ -360,13 +364,13 @@ function resolve_domain(domain, dns)
 	return nil, result, rc
 end
 
-function curl_base(url, file, args, gid)
+function curl_base(url, file, args, direct)
 	if not args then args = {} end
 	if file then
 		args[#args + 1] = "-o " .. file
 	end
 	local cmd = string.format('curl %s "%s"', table_join(args), url)
-	if gid then return exec_call_as_gid(cmd, gid) end
+	if direct then return exec_call_as_direct(cmd) end
 	return exec_call(cmd)
 end
 
@@ -405,7 +409,7 @@ function curl_direct(url, file, args)
 		end
 		tmp_args[#tmp_args + 1] = "--resolve " .. util.shellquote(domain .. ":" .. port .. ":" .. table.concat(ips, ","))
 	end
-	return curl_base(url, file, tmp_args, DIRECT_GID)
+	return curl_base(url, file, tmp_args, true)
 end
 
 function curl_auto(url, file, args)
@@ -952,20 +956,15 @@ function get_transparent_proxy_support()
 		return modules:find("\n" .. name .. " ", 1, true) ~= nil
 	end
 
-	local function detect_backends(available)
-		local nft = available("nft_redir", "NFT_REDIR") and available("nft_tproxy", "NFT_TPROXY")
-		local iptables = available("xt_REDIRECT", "NETFILTER_XT_TARGET_REDIRECT") and available("xt_TPROXY", "NETFILTER_XT_TARGET_TPROXY")
-		return nft, iptables
-	end
-
-	local nft, iptables = detect_backends(loaded)
-	local has_tproxy = nft or iptables
-	-- Preserve IPv6 option visibility when the loaded modules satisfy the old checks.
-	if has_tproxy and (loaded("ip6table_mangle") or loaded("nft_tproxy")) then
+	local nft = loaded("nft_redir") and loaded("nft_tproxy")
+	local ipt = loaded("xt_REDIRECT") and loaded("xt_TPROXY")
+	if (nft or ipt) and (loaded("ip6table_mangle") or loaded("nft_tproxy")) then
 		return true, true
 	end
+
+	-- Keep both options visible when built-in kernel support cannot be verified.
 	if not fs.access("/proc/config.gz") then
-		return has_tproxy, false
+		return true, true
 	end
 
 	local config = "\n" .. (sys.exec("zcat /proc/config.gz 2>/dev/null") or "") .. "\n"
@@ -973,10 +972,14 @@ function get_transparent_proxy_support()
 		return loaded(module_name) or config:find("\nCONFIG_" .. config_name .. "=y\n", 1, true) ~= nil
 	end
 
-	nft, iptables = detect_backends(available)
-	local has_ipv6 = (nft and (loaded("nft_tproxy") or available("nf_tproxy_ipv6", "NF_TPROXY_IPV6"))) or (iptables and available("ip6table_mangle", "IP6_NF_MANGLE"))
+	nft = nft or (available("nft_redir", "NFT_REDIR") and available("nft_tproxy", "NFT_TPROXY"))
+	ipt = ipt or (available("xt_REDIRECT", "NETFILTER_XT_TARGET_REDIRECT")
+		and available("xt_TPROXY", "NETFILTER_XT_TARGET_TPROXY"))
 
-	return nft or iptables, has_ipv6
+	local has_ipv6 = (nft and (loaded("nft_tproxy") or available("nf_tproxy_ipv6", "NF_TPROXY_IPV6")))
+		or (ipt and available("ip6table_mangle", "IP6_NF_MANGLE"))
+
+	return nft or ipt, has_ipv6
 end
 
 function clone(org)
@@ -1234,27 +1237,49 @@ local function auto_get_arch()
 	return trim(arch)
 end
 
-function parseURL(url_str)
+function parseURL(url_str, opaque)
+	if type(url_str) ~= "string" then return nil end
 	local res = {}
 
 	-- 1. Get Scheme (http://)
 	local rest = url_str
-	local scheme, s_rest = url_str:match("^([%w%.%-%+]+)://(.+)$")
+	local scheme, s_rest = url_str:match("^([%w%.%-%+]+)://(.*)$")
 	if scheme then
 		res.protocol = scheme
 		rest = s_rest
 	end
 
+	-- Split the fragment first so a '?' inside it stays part of the fragment.
+	-- Keep both fields raw and omit the leading '#' and '?'.
+	local hash_pos = rest:find("#", 1, true)
+	if hash_pos then
+		res.hash = rest:sub(hash_pos + 1)
+		rest = rest:sub(1, hash_pos - 1)
+	end
+	local search_pos = rest:find("?", 1, true)
+	if search_pos then
+		res.search = rest:sub(search_pos + 1)
+		rest = rest:sub(1, search_pos - 1)
+	end
+
+	-- Some share links encode the payload as a whole, including any slashes.
+	if opaque then
+		res.payload = rest
+		return res
+	end
+
 	-- 2. Get Authority (user:pass@host:port) and Path
 	local authority, path = rest:match("^([^/]+)(.*)$")
-	if path and path ~= "" then
-		res.pathname = path:match("^([^?#]*)")
+	if not authority then return nil end
+	if path ~= "" then
+		res.pathname = path
 	end
 
 	-- 3. Process Auth info (user:pass@)
 	-- Use [^@]+ to match the content before the leftmost @.
 	local user_info, host_port = authority:match("^([^@]+)@(.+)$")
 	if user_info then
+		res.userinfo = user_info
 		local u, p = user_info:match("^([^:]+):?(.*)$")
 		res.username = u or ""
 		res.password = p or ""
@@ -1664,7 +1689,7 @@ function get_version()
 	else
 		version = sys.exec("opkg list-installed luci-app-passwall 2>/dev/null | awk '{print $3}'")
 		if not version or version == "" then
-			version = sys.exec("apk list luci-app-passwall 2>/dev/null | awk '/installed/ {print $1}' | cut -d'-' -f4-")
+			version = sys.exec("apk --no-network list --installed luci-app-passwall 2>/dev/null | awk '{print $1}' | cut -d'-' -f4-")
 		end
 		version = (version or ""):match("^%s*(.-)%s*$")
 		if version ~= "" then

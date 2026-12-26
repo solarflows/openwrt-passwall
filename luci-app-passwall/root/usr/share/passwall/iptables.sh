@@ -275,6 +275,14 @@ load_acl() {
 				use_fakedns=${USE_FAKEDNS}
 			}
 
+			# 共享全局配置的 ACL 已继承防火墙的中国列表策略。
+			local shunt_geoip_exclude='^geoip:private'
+			if [ "$use_shunt_node" = "1" ] && [ "$use_gfw_list" = "1" ] && [ "$chn_list" = "0" ] &&
+				[ "$tcp_proxy_mode" = "disable" ] && [ "$udp_proxy_mode" = "disable" ]; then
+				chn_list=direct
+				shunt_geoip_exclude='^geoip:private|^geoip:cn[[:space:]]*$'
+			fi
+
 			_acl_list=${TMP_ACL_PATH}/${sid}/source_list
 
 			for i in $(cat $_acl_list); do
@@ -394,7 +402,7 @@ load_acl() {
 								config_n_get $shunt_id ip_list | tr -s "\r\n" "\n" | sed 's/#.*//' | grep -E "$IPv4_REGEX" | sed -e "s/^/add $shunt_set_name &/g" -e "s/$/ timeout 0/g" | ipset -! -R
 								config_n_get $shunt_id ip_list | tr -s "\r\n" "\n" | sed 's/#.*//' | grep -E "$IPv6_REGEX" | sed -e "s/^/add $shunt6_set_name &/g" -e "s/$/ timeout 0/g" | ipset -! -R
 								[ "$USE_GEOVIEW" = "1" ] && {
-									local geoip_code=$(config_n_get $shunt_id ip_list | tr -s "\r\n" "\n" | sed -e "/^$/d" | grep -E "^geoip:" | grep -v "^geoip:private" | sed -E 's/^geoip:(.*)/\1/' | sed ':a;N;$!ba;s/\n/,/g')
+									local geoip_code=$(config_n_get $shunt_id ip_list | tr -s "\r\n" "\n" | sed -e "/^$/d" | grep -E "^geoip:" | grep -Eiv "$shunt_geoip_exclude" | sed -E 's/^geoip:(.*)/\1/' | sed ':a;N;$!ba;s/\n/,/g')
 									[ -n "$geoip_code" ] && GEOIP_CODE="${GEOIP_CODE:+$GEOIP_CODE,}$geoip_code"
 								}
 							done
@@ -871,6 +879,21 @@ update_wan_sets() {
 	) 9>"${LOCK_PATH}/${CONFIG}_update_wan_sets.lock"
 }
 
+update_lan_sets() {
+	[ -z "$(command -v get_lan_devices)" ] && . "$UTILS_PATH"
+
+	[ "$(config_n_get @global_forwarding[0] lan_ip_direct 1)" = "1" ] || return 0
+
+	(
+		flock -x 9 || exit 1
+
+		local devices=$(get_lan_devices)
+		[ -n "$devices" ] || exit 0
+		get_lan_cidrs 4 $devices | sed "s/^/add $IPSET_LAN /" | ipset -! -R
+		get_lan_cidrs 6 $devices | sed "s/^/add $IPSET_LAN6 /" | ipset -! -R
+	) 9>"${LOCK_PATH}/${CONFIG}_update_lan_sets.lock"
+}
+
 set_tproxy_sysctl() {
 	# Disable IPv4 rp_filter for TPROXY compatibility.
 	sysctl -w net.ipv4.conf.all.rp_filter=0 >/dev/null 2>&1
@@ -885,6 +908,10 @@ set_tproxy_sysctl() {
 }
 
 add_firewall_rule() {
+	# Keep ISP DNS exceptions separate from any cached node addresses.
+	if [ "$BYPASS_NODE" = "0" ]; then
+		local IPSET_VPS=psw_isp_dns IPSET_VPS6=psw_isp_dns6
+	fi
 	echolog "开始加载 iptables 防火墙规则..."
 	set_tproxy_sysctl
 	ipset -! create $IPSET_LOCAL nethash maxelem 1048576
@@ -923,6 +950,14 @@ add_firewall_rule() {
 	[ -z "$(first_type $(config_n_get @global_app[0] geoview_file) geoview)" ] && USE_GEOVIEW=0
 
 	[ -n "$NODE" ] && [ "$(config_n_get $NODE protocol)" = "_shunt" ] && USE_SHUNT_NODE=1
+
+	# GFW 模式下先直连中国 IP，避免分流集合将国内流量送入核心。仅在防火墙内生效。
+	local shunt_geoip_exclude='^geoip:private'
+	if [ "$USE_SHUNT_NODE" = "1" ] && [ "$USE_GFW_LIST" = "1" ] && [ "$CHN_LIST" = "0" ] &&
+		[ "$TCP_PROXY_MODE" = "disable" ] && [ "$UDP_PROXY_MODE" = "disable" ]; then
+		local CHN_LIST=direct
+		shunt_geoip_exclude='^geoip:private|^geoip:cn[[:space:]]*$'
+	fi
 
 	for acl_section in $(uci show ${CONFIG} | grep "=acl_rule" | cut -d '.' -sf 2 | cut -d '=' -sf 1); do
 		[ "$(config_n_get $acl_section enabled)" != "1" ] && continue
@@ -986,7 +1021,7 @@ add_firewall_rule() {
 			config_n_get $shunt_id ip_list | tr -s "\r\n" "\n" | sed 's/#.*//' | grep -E "$IPv4_REGEX" | sed -e "s/^/add $IPSET_SHUNT &/g" -e "s/$/ timeout 0/g" | ipset -! -R
 			config_n_get $shunt_id ip_list | tr -s "\r\n" "\n" | sed 's/#.*//' | grep -E "$IPv6_REGEX" | sed -e "s/^/add $IPSET_SHUNT6 &/g" -e "s/$/ timeout 0/g" | ipset -! -R
 			[ "$USE_GEOVIEW" = "1" ] && {
-				local geoip_code=$(config_n_get $shunt_id ip_list | tr -s "\r\n" "\n" | sed -e "/^$/d" | grep -E "^geoip:" | grep -v "^geoip:private" | sed -E 's/^geoip:(.*)/\1/' | sed ':a;N;$!ba;s/\n/,/g')
+				local geoip_code=$(config_n_get $shunt_id ip_list | tr -s "\r\n" "\n" | sed -e "/^$/d" | grep -E "^geoip:" | grep -Eiv "$shunt_geoip_exclude" | sed -E 's/^geoip:(.*)/\1/' | sed ':a;N;$!ba;s/\n/,/g')
 				[ -n "$geoip_code" ] && GEOIP_CODE="${GEOIP_CODE:+$GEOIP_CODE,}$geoip_code"
 			}
 		done
@@ -1009,24 +1044,7 @@ add_firewall_rule() {
 		$(gen_lanlist_6 | sed -e "s/^/add $IPSET_LAN6 /")
 	EOF
 
-	# 忽略特殊IP段
-	local lan_ifname lan_ip
-	lan_ifname=$(uci -q -p /tmp/state get network.lan.ifname)
-	[ "$(config_n_get @global_forwarding[0] lan_ip_direct 1)" = "1" ] && [ -n "$lan_ifname" ] && {
-		lan_ip=$(ip address show $lan_ifname | grep -w "inet" | awk '{print $2}')
-		lan_ip6=$(ip address show $lan_ifname | grep -w "inet6" | awk '{print $2}')
-		#echolog "本机IPv4网段互访直连：${lan_ip}"
-		#echolog "本机IPv6网段互访直连：${lan_ip6}"
-
-		[ -n "$lan_ip" ] && ipset -! -R <<-EOF
-			$(echo $lan_ip | sed -e "s/ /\n/g" | sed -e "s/^/add $IPSET_LAN /")
-		EOF
-
-		[ -n "$lan_ip6" ] && ipset -! -R <<-EOF
-			$(echo $lan_ip6 | sed -e "s/ /\n/g" | sed -e "s/^/add $IPSET_LAN6 /")
-		EOF
-	}
-
+	update_lan_sets
 	update_wan_sets "log"
 
 	[ -n "$ISP_DNS" ] && {
@@ -1046,8 +1064,10 @@ add_firewall_rule() {
 	}
 
 	#  过滤所有节点IP
-	filter_vpsip > /dev/null 2>&1 &
-	filter_haproxy > /dev/null 2>&1 &
+	[ "$BYPASS_NODE" != "0" ] && {
+		filter_vpsip > /dev/null 2>&1 &
+		filter_haproxy > /dev/null 2>&1 &
+	}
 
 	accept_icmp=$(config_n_get @global_forwarding[0] accept_icmp 0)
 	accept_icmpv6=$(config_n_get @global_forwarding[0] accept_icmpv6 0)
@@ -1449,7 +1469,9 @@ add_firewall_rule() {
 	$ipt_n -I PREROUTING $(comment "PSW") -m mark --mark ${FWMARK} -j RETURN
 	$ip6t_n -I PREROUTING $(comment "PSW") -m mark --mark ${FWMARK} -j RETURN
 
-	filter_direct_node_list > /dev/null 2>&1 &
+	if [ "$BYPASS_NODE" != "0" ]; then
+		filter_direct_node_list > /dev/null 2>&1 &
+	fi
 
 	local direct_ipt
 	for direct_ipt in "$ipt_n" "$ipt_m" "$ip6t_n" "$ip6t_m"; do
@@ -1502,15 +1524,16 @@ delete_ipset_batch() {
 	local sets="$IPSET_LOCAL $IPSET_LOCAL6"
 	sets="$sets $IPSET_WAN $IPSET_WAN6"
 	sets="$sets $IPSET_LAN $IPSET_LAN6"
-	sets="$sets $IPSET_VPS $IPSET_VPS6"
-	# 自研：特权优先分流集合 psw_custom/psw_custom6 纳入上游批处理托管，随 stop 一并清理
-	sets="$sets $IPSET_CUSTOM $IPSET_CUSTOM6"
+	sets="$sets $IPSET_VPS $IPSET_VPS6 psw_isp_dns psw_isp_dns6"
 	sets="$sets $IPSET_SHUNT $IPSET_SHUNT6"
 	#sets="$sets $IPSET_GFW $IPSET_GFW6"
 	#sets="$sets $IPSET_CHN $IPSET_CHN6"
 	#sets="$sets $IPSET_BLACK $IPSET_BLACK6"
 	sets="$sets $IPSET_BLOCK $IPSET_BLOCK6"
 	sets="$sets $IPSET_WHITE $IPSET_WHITE6"
+
+	# 自研：特权优先分流集合独立追加在尾部，降低与上游集合列表改动的行邻接冲突
+	sets="$sets $IPSET_CUSTOM $IPSET_CUSTOM6"
 
 	batch=$(printf '%s\n' "$names" | awk -v sets="$sets" -v flush_sets="$1" '
 		BEGIN {
@@ -1566,6 +1589,7 @@ gen_include() {
 	[ -n "${ipt}" ] && {
 		__ipt=$(cat <<- EOF
 
+			${MY_PATH} update_lan_sets
 			${MY_PATH} update_wan_sets
 
 			mangle_output_psw=\$(${ipt}-save -t mangle | grep "PSW" | grep "mangle\-OUTPUT\-PSW" | sed "s#-A OUTPUT ##g")
@@ -1684,10 +1708,14 @@ get_ip6t_bin)
 	get_ip6t_bin
 	;;
 filter_direct_node_list)
-	filter_direct_node_list
+	[ -z "$(command -v get_cache_var)" ] && . "$UTILS_PATH"
+	[ "$(get_cache_var BYPASS_NODE)" = "0" ] || filter_direct_node_list
 	;;
 update_wan_sets)
 	update_wan_sets "$@"
+	;;
+update_lan_sets)
+	update_lan_sets
 	;;
 stop)
 	stop

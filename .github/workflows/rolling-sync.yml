@@ -88,11 +88,11 @@ jobs:
           fi
 
           if ! eval "$REBASE_CMD"; then
-            echo "::warning title=Rolling Rebase Deferred::Rebase conflict detected on rolling branch. Aborting rebase to keep rolling branch intact; awaiting manual resolution."
+            echo "::error title=Rolling Rebase Failed::Rebase conflict detected on rolling branch. Aborting rebase to keep rolling branch intact; awaiting manual resolution."
             git diff
             git rebase --abort
             echo "rebased=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            exit 1
           fi
 
           echo "Rebase completed cleanly."
@@ -130,9 +130,9 @@ jobs:
           done
 
           if [ "$GATE_FAILED" = "true" ]; then
-            echo "::warning::Quality gate checks failed. Aborting push to protect rolling branch."
+            echo "::error::Quality gate checks failed. Aborting push to protect rolling branch."
             echo "gate_passed=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            exit 1
           fi
 
           echo "Quality gate: PASSED"
@@ -151,4 +151,4 @@ jobs:
             -f target_ref=rolling \
             -f prerelease=true \
             -f tag_name=canary \
-            -f force_compile=true || echo "::warning::Failed to trigger compile workflow"
+            -f force_compile=true || { echo "::error::Failed to trigger compile workflow"; exit 1; }

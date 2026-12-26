@@ -39,11 +39,13 @@ echolog() {
 }
 
 clean_log() {
-	logsnum=$(cat $LOG_FILE 2>/dev/null | wc -l)
-	[ "$logsnum" -gt 1000 ] && {
-		echo "" > $LOG_FILE
-		echolog "日志文件过长，清空处理！"
-	}
+	[ -f "$LOG_FILE" ] || return 0
+	[ "$(wc -l < "$LOG_FILE")" -ge 1000 ] || return 0
+	local tmp
+	tmp=$(mktemp "${LOG_FILE}.XXXXXX") || return 1
+	tail -n 500 "$LOG_FILE" > "$tmp" && mv -f "$tmp" "$LOG_FILE" && return 0
+	rm -f "$tmp"
+	return 1
 }
 
 config_get_type() {
@@ -487,30 +489,21 @@ ln_run() {
 		return 1
 	}
 
+	# Lua 5.1 only sets arg for scripts. Use exec to preserve the monitored PID.
+	case "$ln_name" in
+		xray|sing-box|naive|ssr-local|ssr-redir|sslocal|hysteria|ipt2socks_*|haproxy)
+			set -- -c 'exec lua - "$@" <<-"LUA"
+				local n = require "nixio"
+				local unpack = table.unpack or unpack
+				if not n.setgid(tonumber(arg[1])) then os.exit(1) end
+				n.execp(unpack(arg, 2))
+				os.exit(127)
+			LUA' sh "$DIRECT_GID" "$file_func" "$@"
+			file_func=sh
+			;;
+	esac
 	local pid
-	[ "${output}" != "/dev/null" ] && [ -n "$(echo "${output}" | grep -E "default|socks_")" ] && [ "${ln_name}" != "chinadns-ng" ] && {
-		local persist_log_path=$(config_n_get @global[0] persist_log_path)
-		local sys_log=$(config_n_get @global[0] sys_log "0")
-	}
-	if [ -z "$persist_log_path" ] && [ "$sys_log" != "1" ]; then
-		"$file_func" "$@" >"$output" 2>&1 &
-		pid=$!
-	else
-		if [ -n "${persist_log_path}" ]; then
-			mkdir -p ${persist_log_path}
-			local log_file=${persist_log_path}/passwall_global_${ln_name}_$(date '+%F').log
-			echolog "记录到持久性日志文件：${log_file}"
-			"$file_func" "$@" >> ${log_file} 2>&1 &
-			pid=$!
-			output=${log_file}
-			sys_log=0
-		fi
-		if [ "${sys_log}" = "1" ]; then
-			echolog "记录 ${ln_name}_global 到系统日志"
-			"$file_func" "$@" 2>&1 | logger -t PASSWALL_global_${ln_name} &
-			pid=$!
-		fi
-	fi
+	ln_run_exec "$@"
 
 	[ "$NO_REC_PROCESS" = "1" ] && return
 	local process_file=$(mktemp "$TMP_SCRIPT_FUNC_PATH/XXXXXX")
@@ -562,6 +555,30 @@ get_wan_ips() {
 	echo "$NET_ADDR"
 }
 
+get_lan_devices() {
+	local zone zones networks network device
+	zones=$(uci -q show firewall | awk -F '[.=]' '
+		$3 == "zone" { zones[$2] = 1 }
+		$3 == "name" && $4 == "\047lan\047" && zones[$2] { print $2 }
+	')
+	for zone in $zones; do
+		networks="$networks $(uci -q get "firewall.$zone.network")"
+	done
+	[ -n "$zones" ] || networks=lan
+
+	for network in $networks; do
+		network_get_device device "$network" && printf '%s\n' "$device"
+	done | sort -u
+}
+
+get_lan_cidrs() {
+	local family="$1" device
+	shift
+	for device in "$@"; do
+		ip -o "-$family" addr show dev "$device" 2>/dev/null
+	done | awk 'NF >= 4 && !seen[$4]++ { print $4 }'
+}
+
 get_local_ips() {
 	local family="$1"
 	local ALL_IPS WAN_IPS ip NET_ADDR
@@ -590,4 +607,32 @@ get_local_ips() {
 	for ip in $NET_ADDR; do
 		echo "$ip"
 	done
+}
+
+# 自研：将日志分流逻辑从 ln_run 抽离至文件尾部，避免与上游进程启动改造冲突
+ln_run_exec() {
+	local persist_log_path sys_log log_file
+	[ "${output}" != "/dev/null" ] && [ -n "$(echo "${output}" | grep -E "default|socks_")" ] && [ "${ln_name}" != "chinadns-ng" ] && {
+		persist_log_path=$(config_n_get @global[0] persist_log_path)
+		sys_log=$(config_n_get @global[0] sys_log "0")
+	}
+	if [ -z "$persist_log_path" ] && [ "$sys_log" != "1" ]; then
+		"$file_func" "$@" >"$output" 2>&1 &
+		pid=$!
+	else
+		if [ -n "${persist_log_path}" ]; then
+			mkdir -p "${persist_log_path}"
+			log_file="${persist_log_path}/passwall_global_${ln_name}_$(date '+%F').log"
+			echolog "记录到持久性日志文件：${log_file}"
+			"$file_func" "$@" >> "${log_file}" 2>&1 &
+			pid=$!
+			output="${log_file}"
+			sys_log=0
+		fi
+		if [ "${sys_log}" = "1" ]; then
+			echolog "记录 ${ln_name}_global 到系统日志"
+			"$file_func" "$@" 2>&1 | logger -t "PASSWALL_global_${ln_name}" &
+			pid=$!
+		fi
+	fi
 }
