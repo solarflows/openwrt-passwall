@@ -72,7 +72,49 @@ jobs:
 
           resolve_makefile() {
             [ ! -f "luci-app-passwall/Makefile" ] && return 1
-            python3 -c 'import re, sys; p = "luci-app-passwall/Makefile"; c = open(p, "r", encoding="utf-8").read(); vers = [v.strip() for v in re.findall(r"PKG_VERSION\s*:=\s*([^\n\r]+)", c)]; ver = max(vers, key=lambda s: tuple(int(x) if x.isdigit() else 0 for x in s.split("."))) if vers else "26.10.29"; rels = [int(x) for x in re.findall(r"PKG_RELEASE\s*:=\s*(\d+)", c)]; max_rel = max(rels) if rels else 1; c = re.sub(r"<{7}.*?>{7}[^\n]*", f"PKG_VERSION:={ver}\nPKG_RELEASE:={max_rel}", c, flags=re.S); c = re.sub(r"PKG_NAME:=\s*([^\n\r]*)\n+(?:PKG_VERSION:=[^\n\r]+\n+)*PKG_RELEASE:=(\d+)", lambda m: f"PKG_NAME:=luci-app-passwall\nPKG_VERSION:={ver}\nPKG_RELEASE:={max_rel}", c); sys.exit(0 if open(p, "w", encoding="utf-8").write(c) else 1)'
+            python3 - <<'PY'
+          import re, sys
+
+          p = "luci-app-passwall/Makefile"
+          content = open(p, "r", encoding="utf-8").read()
+          blocks = list(re.finditer(r"<{7}[^\n]*\n(.*?)\n={7}\n(.*?)\n>{7}[^\n]*", content, flags=re.S))
+          if not blocks:
+              sys.exit(1)
+
+          def is_version_only(chunk):
+              lines = [ln.strip() for ln in chunk.splitlines() if ln.strip()]
+              return bool(lines) and all(re.fullmatch(r"(?:PKG_VERSION|PKG_RELEASE):=[^\s]+", ln) for ln in lines)
+
+          for m in blocks:
+              if not (is_version_only(m.group(1)) and is_version_only(m.group(2))):
+                  print("Non-version conflict in Makefile; aborting auto-resolve.", file=sys.stderr)
+                  sys.exit(1)
+
+          def resolve_block(m):
+              vers = [v.strip() for v in re.findall(r"^PKG_VERSION:=\s*([^\n\r]+)", m.group(0), flags=re.M)]
+              rels = [int(x) for x in re.findall(r"^PKG_RELEASE:=\s*(\d+)\s*$", m.group(0), flags=re.M)]
+              out = []
+              if vers:
+                  if not all(re.fullmatch(r"\d+(?:\.\d+)*", v) for v in vers):
+                      raise ValueError(f"Non-numeric PKG_VERSION: {vers}")
+                  ver = max(vers, key=lambda s: tuple(int(x) for x in s.split(".")))
+                  out.append(f"PKG_VERSION:={ver}")
+              if rels:
+                  out.append(f"PKG_RELEASE:={max(rels)}")
+              if not out:
+                  raise ValueError("Empty version conflict block")
+              return "\n".join(out)
+
+          try:
+              updated = re.sub(r"<{7}[^\n]*\n(.*?)\n={7}\n(.*?)\n>{7}[^\n]*", resolve_block, content, flags=re.S)
+          except ValueError as e:
+              print(e, file=sys.stderr)
+              sys.exit(1)
+
+          if "<<<<<<<" in updated or ">>>>>>>" in updated:
+              sys.exit(1)
+          open(p, "w", encoding="utf-8").write(updated)
+          PY
           }
 
           if ! git merge --no-edit -m "merge: sync upstream ($SHORT_SHA)" upstream_remote/main; then

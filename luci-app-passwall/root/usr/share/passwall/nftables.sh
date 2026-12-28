@@ -1753,8 +1753,8 @@ add_firewall_rule() {
 	nft "insert rule $NFTABLE_NAME mangle_output meta skgid $DIRECT_GID counter return comment \"PSW_DIRECT\""
 	nft "insert rule $NFTABLE_NAME nat_output meta skgid $DIRECT_GID counter return comment \"PSW_DIRECT\""
 
-	# 自研：快速放行规则独立放在 PSW_DIRECT 之后，避免与上游 filter_direct_node_list 改动产生冲突
-	insert_fast_return_rules
+	# 自研：BYPASS_NODE!=0 时由 filter_direct_node_list 内部统一维护快速放行规则，避免重复执行及异步竞态
+	[ "$BYPASS_NODE" = "0" ] && insert_fast_return_rules
 
 	echolog "防火墙规则加载完成！"
 }
