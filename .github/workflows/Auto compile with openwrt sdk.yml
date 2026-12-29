@@ -312,6 +312,7 @@ jobs:
           echo "CONFIG_PACKAGE_luci-app-passwall=m" >> .config
 
       - name: Compile With OpenWrt SDK
+        if: matrix.ver != '23.05-24.10'
         uses: openwrt/gh-action-sdk@main
         env:
           ARCH: ${{ matrix.container_tag }}
@@ -320,6 +321,38 @@ jobs:
           KEY_BUILD: ${{ secrets.USIGN_KEY }}
           PRIVATE_KEY: ${{ secrets.APK_BUILD_KEY }}
           # V: s
+
+      - name: Compile With OpenWrt SDK (CDN Mirror Override)
+        if: matrix.ver == '23.05-24.10'
+        env:
+          ARCH: ${{ matrix.container_tag }}
+          PACKAGES: luci-app-passwall
+          INDEX: 1
+          KEY_BUILD: ${{ secrets.USIGN_KEY }}
+          PRIVATE_KEY: ${{ secrets.APK_BUILD_KEY }}
+          # mirror-03.infra.openwrt.org became a private CDN origin returning 401 on 2026-12-29;
+          # openwrt/sdk:x86_64-24.10.{5,7,8} all bake in the old FILE_HOST, and openwrt/gh-action-sdk
+          # does not forward UPSTREAM_URL/FILE_HOST into docker run.
+          UPSTREAM_URL: https://downloads.cdn.openwrt.org
+        run: |
+          set -e
+          sudo chown -R 1000:1000 "${GITHUB_WORKSPACE}"
+          trap 'rm -rf /tmp/gh-action-sdk; sudo chown -R --reference="${GITHUB_WORKSPACE}/.." "${GITHUB_WORKSPACE}"' EXIT
+          git clone --depth=1 https://github.com/openwrt/gh-action-sdk.git /tmp/gh-action-sdk
+          docker build \
+            --build-arg CONTAINER=ghcr.io/openwrt/sdk \
+            --build-arg ARCH="${ARCH}" \
+            -t sdk-cdn-override \
+            /tmp/gh-action-sdk
+          docker run --rm \
+            --env UPSTREAM_URL \
+            --env PACKAGES \
+            --env INDEX \
+            --env KEY_BUILD \
+            --env PRIVATE_KEY \
+            -v "${GITHUB_WORKSPACE}:/artifacts" \
+            -v "${GITHUB_WORKSPACE}:/feed" \
+            sdk-cdn-override
 
       - name: Process and Rename Artifacts
         id: compile
