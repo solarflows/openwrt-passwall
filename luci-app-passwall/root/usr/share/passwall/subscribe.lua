@@ -2298,10 +2298,10 @@ local function parse_link(raw, add_mode, group, sub_cfg)
 						elseif not result.type then
 							log(2, api.i18n.translatef("Discard node: %s, Reason:", result.remarks) .. " " .. api.i18n.translate("No usable binary was found."))
 						elseif add_mode == "2" and is_filter_keyword(keyword_filter, result.remarks) then
-							log(2, "丢弃过滤节点：" .. (result.type or "未知") .. " 节点，" .. result.remarks .. " ，原因：匹配到关键字过滤规则")
+							log(2, api.i18n.translatef("Discard filter node: %s [%s], reason: matched keyword filter rule.", result.type or api.i18n.translate("Unknown"), result.remarks))
 						elseif (add_mode == "2" and is_invalid_node(result)) or not result.address or result.remarks == "NULL" or
 								(not datatypes.hostname(result.address) and not (api.is_ip(result.address))) then
-							log(2, "丢弃过滤节点：" .. (result.type or "未知") .. " 节点，" .. result.remarks .. " ，原因：无效物理网络地址或端口 (回环/全零/非法端口/非法地址)")
+							log(2, api.i18n.translatef("Discard filter node: %s [%s], reason: invalid physical network address or port (loopback/unspecified/invalid).", result.type or api.i18n.translate("Unknown"), result.remarks))
 						else
 							tinsert(node_list, result)
 						end
@@ -2424,7 +2424,7 @@ local execute = function()
 					-- 节点物理拓扑和最终生效的 DNS 都未变化时，跳过节点重写与服务重启
 					if not manual_sub and new_md5 ~= "" and old_md5 == new_md5 then
 						log_buffer = nil -- 无物理变动，直接丢弃暂存的丢弃与计数明细
-						log(1, string.format("订阅:【%s】物理出站配置未发生变动，跳过节点重写与服务重启。", remark))
+						log(1, api.i18n.translatef("Subscription: [%s] Physical outbound configuration unchanged, skipping node rewrite and service restart.", remark))
 					else
 						-- 节点发生变动时，回放前置解析期间的节点统计与丢弃日志
 						flush_log_buffer()

@@ -35,6 +35,7 @@ local CACHE_MODE = var["-CACHE_MODE"] or "default"
 local NO_RULE_ADDR = var["-NO_RULE_ADDR"] or "0"
 local SPLIT_SHUNT = var["-SPLIT_SHUNT"] or "0"
 local SERVE_EXPIRED = var["-SERVE_EXPIRED"] or "1"
+local USE_SHUNT_RULES = var["-USE_SHUNT_RULES"] == "1"
 local IS_SHUNT_NODE = api.uci_get_c(NODE, "protocol") == "_shunt"
 
 local function get_remote_rule_extra()
@@ -280,7 +281,7 @@ if DNS_MODE == "socks" then
 	end
 else
 	table.insert(config_lines, string.format("server %s -group %s -exclude-default-group", TUN_DNS:gsub("#", ":"), REMOTE_GROUP))
-	log("  - " .. DNS_MODE:gsub("^%l", string.upper) .. " " .. TUN_DNS .. " -> " .. REMOTE_GROUP)
+	log(2, api.i18n.translatef("%s %s -> group (proxy)", DNS_MODE:gsub("^%l", string.upper), TUN_DNS))
 end
 
 local setflag = (NFTFLAG == "1") and "inet#passwall#" or ""
@@ -503,10 +504,10 @@ if USE_BLOCK_LIST == "1" and not fs.access(file_block_host) then
 	if USE_GEOVIEW == "1" and geosite_arg ~= "" then
 		local code, out = get_geosite(geosite_arg, file_block_host)
 		if code == 0 then
-			log("  - 解析[屏蔽列表] Geosite 到屏蔽域名表(blocklist)完成")
+			log(2, api.i18n.translatef("Parsed Geosite entries from [%s] into %s.", api.i18n.translate("Block List"), "blocklist"))
 			sys.call("touch " .. file_block_host .. "_geo")
 		else
-			log("  - 解析[屏蔽列表] Geosite 到屏蔽域名表(blocklist)失败！[" .. out .. "]")
+			log(2, api.i18n.translatef("Failed to parse Geosite entries from [%s] into %s: %s", api.i18n.translate("Block List"), "blocklist", out))
 			success = false
 		end
 	end
@@ -578,10 +579,10 @@ if USE_DIRECT_LIST == "1" and not fs.access(file_direct_host) then
 	if USE_GEOVIEW == "1" and geosite_arg ~= "" then
 		local code, out = get_geosite(geosite_arg, file_direct_host)
 		if code == 0 then
-			log("  - 解析[直连列表] Geosite 到域名白名单(whitelist)完成")
+			log(2, api.i18n.translatef("Parsed Geosite entries from [%s] into %s.", api.i18n.translate("Direct List"), "whitelist"))
 			sys.call("touch " .. file_direct_host .. "_geo")
 		else
-			log("  - 解析[直连列表] Geosite 到域名白名单(whitelist)失败！[" .. out .. "]")
+			log(2, api.i18n.translatef("Failed to parse Geosite entries from [%s] into %s: %s", api.i18n.translate("Direct List"), "whitelist", out))
 			success = false
 		end
 	end
@@ -623,10 +624,10 @@ if USE_PROXY_LIST == "1" and not fs.access(file_proxy_host) then
 	if USE_GEOVIEW == "1" and geosite_arg ~= "" then
 		local code, out = get_geosite(geosite_arg, file_proxy_host)
 		if code == 0 then
-			log("  - 解析[代理列表] Geosite 到代理域名表(blacklist)完成")
+			log(2, api.i18n.translatef("Parsed Geosite entries from [%s] into %s.", api.i18n.translate("Proxy List"), "blacklist"))
 			sys.call("touch " .. file_proxy_host .. "_geo")
 		else
-			log("  - 解析[代理列表] Geosite 到代理域名表(blacklist)失败！[" .. out .. "]")
+			log(2, api.i18n.translatef("Failed to parse Geosite entries from [%s] into %s: %s", api.i18n.translate("Proxy List"), "blacklist", out))
 			success = false
 		end
 	end
@@ -636,19 +637,14 @@ if USE_PROXY_LIST == "1" and not fs.access(file_proxy_host) then
 end
 
 -- 5. 分流规则列表文件准备
+-- SPLIT_SHUNT=1 保留自研按规则独立分组；SPLIT_SHUNT=0 对齐上游 e8429cab：仅在 USE_SHUNT_RULES=1 时生成补充表 shunt_host。
 local only_global = (DEFAULT_PROXY_MODE == "proxy" and CHN_LIST == "0" and USE_GFW_LIST == "0") and 1
-local shunt_direct_host, shunt_proxy_host, shunt_black_host
-if IS_SHUNT_NODE and not only_global then
-	local direct_domain, lookup_direct_domain = {}, {}
-	local proxy_domain, lookup_proxy_domain = {}, {}
-	local black_domain, lookup_black_domain = {}, {}
+local shunt_file
+if IS_SHUNT_NODE and SPLIT_SHUNT == "1" and not only_global then
 	local seen_shunt_domain = {}
 	local CACHE_FLAG_PATH = CACHE_RULES_PATH .. "/" .. FLAG
-	shunt_direct_host = CACHE_FLAG_PATH .. "/shunt_direct_host"
-	shunt_proxy_host = CACHE_FLAG_PATH .. "/shunt_proxy_host"
-	shunt_black_host = CACHE_FLAG_PATH .. "/shunt_black_host"
-	local geosite_direct_arg, geosite_proxy_arg, geosite_black_arg = "", "", ""
-	local SHUNT_LIST = "SPLIT=" .. tostring(SPLIT_SHUNT) .. "\n"
+	local geosite_any = false
+	local SHUNT_LIST = "SPLIT=1\n"
 
 	local t = api.uci_get_c(NODE)
 	local default_node_id = t["default_node"] or "_direct"
@@ -667,26 +663,13 @@ if IS_SHUNT_NODE and not only_global then
 						local gl = string.match(line, ":([^:]+)$")
 						if gl and gl ~= "" then
 							r_geosite = r_geosite .. (r_geosite ~= "" and "," or "") .. gl
-							if _node_id == "_direct" then
-								geosite_direct_arg = geosite_direct_arg .. (geosite_direct_arg ~= "" and "," or "") .. gl
-							elseif _node_id == "_blackhole" then
-								geosite_black_arg = geosite_black_arg .. (geosite_black_arg ~= "" and "," or "") .. gl
-							else
-								geosite_proxy_arg = geosite_proxy_arg .. (geosite_proxy_arg ~= "" and "," or "") .. gl
-							end
+							geosite_any = true
 						end
 					else
 						local d = clean_domain_line(line)
 						if d and not seen_shunt_domain[d] then
 							seen_shunt_domain[d] = true
 							insert_unique(r_doms, d, r_lookup)
-							if _node_id == "_direct" then
-								insert_unique(direct_domain, d, lookup_direct_domain)
-							elseif _node_id == "_blackhole" then
-								insert_unique(black_domain, d, lookup_black_domain)
-							else
-								insert_unique(proxy_domain, d, lookup_proxy_domain)
-							end
 						end
 					end
 				end
@@ -720,11 +703,7 @@ if IS_SHUNT_NODE and not only_global then
 			}
 			table.insert(split_rules_list, rdata)
 			split_rules_map[s[".name"]] = rdata
-			if SPLIT_SHUNT == "1" then
-				log(string.format("  - Sing-Box/Xray分流规则(%s)使用分组：%s", rdata.remarks, resolved_group))
-			else
-				log(string.format("  - Sing-Box/Xray分流规则(%s)使用分组：%s", s.remarks or s[".name"], (_node_id == "_direct" and (LOCAL_GROUP or "默认")) or (_node_id == "_blackhole" and "屏蔽") or (REMOTE_GROUP or "默认")))
-			end
+			log(2, api.i18n.translatef("Sing-Box/Xray shunt rule (%s) uses group: %s", rdata.remarks, resolved_group))
 		end
 	end)
 
@@ -742,18 +721,12 @@ if IS_SHUNT_NODE and not only_global then
 		local geo_stat = fs.stat(geosite_path)
 		if geo_stat and geo_stat.mtime and md5_stat and md5_stat.mtime and geo_stat.mtime > md5_stat.mtime then
 			USE_CACHE = false
-		elseif SPLIT_SHUNT == "1" then
+		else
 			for _, rdata in ipairs(split_rules_list) do
 				if (#rdata.doms > 0 or (USE_GEOVIEW == "1" and rdata.geosite ~= "")) and not is_file_nonzero(rdata.host_file) then
 					USE_CACHE = false
 					break
 				end
-			end
-		else
-			if ((#direct_domain > 0 or (USE_GEOVIEW == "1" and geosite_direct_arg ~= "")) and not is_file_nonzero(shunt_direct_host))
-				or ((#proxy_domain > 0 or (USE_GEOVIEW == "1" and geosite_proxy_arg ~= "")) and not is_file_nonzero(shunt_proxy_host))
-				or ((#black_domain > 0 or (USE_GEOVIEW == "1" and geosite_black_arg ~= "")) and not is_file_nonzero(shunt_black_host)) then
-				USE_CACHE = false
 			end
 		end
 	end
@@ -764,29 +737,11 @@ if IS_SHUNT_NODE and not only_global then
 		fs.writefile(MD5_FILE, new_md5)
 	end
 
-	if SPLIT_SHUNT == "1" then
-		for _, rdata in ipairs(split_rules_list) do
-			if not is_file_nonzero(rdata.host_file) and #rdata.doms > 0 then
-				local fo = io.open(rdata.host_file, "w")
-				for i = 1, #rdata.doms do fo:write(rdata.doms[i] .. "\n") end
-				fo:close()
-			end
-		end
-	else
-		if not is_file_nonzero(shunt_direct_host) and #direct_domain > 0 then
-			local f_out = io.open(shunt_direct_host, "w")
-			for i = 1, #direct_domain do f_out:write(direct_domain[i] .. "\n") end
-			f_out:close()
-		end
-		if not is_file_nonzero(shunt_proxy_host) and #proxy_domain > 0 then
-			local f_out = io.open(shunt_proxy_host, "w")
-			for i = 1, #proxy_domain do f_out:write(proxy_domain[i] .. "\n") end
-			f_out:close()
-		end
-		if not is_file_nonzero(shunt_black_host) and #black_domain > 0 then
-			local f_out = io.open(shunt_black_host, "w")
-			for i = 1, #black_domain do f_out:write(black_domain[i] .. "\n") end
-			f_out:close()
+	for _, rdata in ipairs(split_rules_list) do
+		if not is_file_nonzero(rdata.host_file) and #rdata.doms > 0 then
+			local fo = io.open(rdata.host_file, "w")
+			for i = 1, #rdata.doms do fo:write(rdata.doms[i] .. "\n") end
+			fo:close()
 		end
 	end
 
@@ -797,7 +752,7 @@ if IS_SHUNT_NODE and not only_global then
 			local code, out = get_geosite(arg, dest)
 			if code ~= 0 then
 				ok = false
-				log("  - 解析[分流节点] Geosite 失败！[" .. out .. "]")
+				log(2, api.i18n.translatef("Failed to parse Geosite entries for the shunt node: %s", out))
 			end
 		end
 		for _, rdata in ipairs(split_rules_list) do
@@ -808,63 +763,133 @@ if IS_SHUNT_NODE and not only_global then
 		if ok then
 			local claimed = {}
 			for k, v in pairs(seen_shunt_domain) do claimed[k] = v end
-			if SPLIT_SHUNT == "1" then
-				for _, rdata in ipairs(split_rules_list) do
-					if is_file_nonzero(rdata.host_file) then
-						local kept = {}
-						for line in io.lines(rdata.host_file) do
-							local d = clean_domain_line(line)
-							if d and not claimed[d] then
-								claimed[d] = true
-								kept[#kept + 1] = d
-							end
-						end
-						local fo = io.open(rdata.host_file, "w")
-						if fo then
-							for i = 1, #kept do fo:write(kept[i] .. "\n") end
-							fo:close()
+			for _, rdata in ipairs(split_rules_list) do
+				if is_file_nonzero(rdata.host_file) then
+					local kept = {}
+					for line in io.lines(rdata.host_file) do
+						local d = clean_domain_line(line)
+						if d and not claimed[d] then
+							claimed[d] = true
+							kept[#kept + 1] = d
 						end
 					end
-				end
-			else
-				local kept_direct, kept_proxy, kept_black = {}, {}, {}
-				for _, rdata in ipairs(split_rules_list) do
-					local target_kept = (rdata.node_id == "_direct" and kept_direct)
-						or (rdata.node_id == "_blackhole" and kept_black)
-						or kept_proxy
-					if is_file_nonzero(rdata.host_file) then
-						for line in io.lines(rdata.host_file) do
-							local d = clean_domain_line(line)
-							if d and not claimed[d] then
-								claimed[d] = true
-								target_kept[#target_kept + 1] = d
-							end
-						end
+					local fo = io.open(rdata.host_file, "w")
+					if fo then
+						for i = 1, #kept do fo:write(kept[i] .. "\n") end
+						fo:close()
 					end
 				end
-				local function append_kept(dest, items)
-					if #items > 0 then
-						local fo = io.open(dest, "a")
-						if fo then
-							for i = 1, #items do fo:write(items[i] .. "\n") end
-							fo:close()
-						end
-					end
-				end
-				append_kept(shunt_direct_host, kept_direct)
-				append_kept(shunt_proxy_host,  kept_proxy)
-				append_kept(shunt_black_host,  kept_black)
 			end
-		end
-		if ok then
-			log("  - 解析[分流节点] Geosite 完成")
+			log(2, api.i18n.translate("Parsed Geosite entries for the shunt node."))
 		else
 			api.remove(MD5_FILE)
 		end
 	end
 
-	if USE_CACHE and USE_GEOVIEW == "1" and (geosite_direct_arg ~= "" or geosite_proxy_arg ~= "" or geosite_black_arg ~= "") then
-		log("  - [分流节点] Geosite 使用缓存结果，跳过重复解析")
+	if USE_CACHE and USE_GEOVIEW == "1" and geosite_any then
+		log(2, api.i18n.translatef("Using cached Geosite results for [%s].", api.i18n.translate("Shunt node")))
+	end
+elseif IS_SHUNT_NODE and USE_SHUNT_RULES then
+	-- 对齐上游 e8429cab：分流节点规则只补充防火墙未覆盖的域名，直连、黑洞和代理规则交由核心按完整条件匹配。
+	local cache_dir = CACHE_RULES_PATH .. "/" .. FLAG
+	shunt_file = cache_dir .. "/shunt_host"
+	local md5_file = cache_dir .. "/md5.txt"
+	local node = api.uci_get_c(NODE)
+	local rules = {}
+	api.uci_foreach_c("shunt_rules", function(s)
+		local target = node[s[".name"]]
+		if target and node.shunt_group == s.group then
+			table.insert(rules, s.domain_list or "")
+			if target == "_default" then target = node.default_node or "_direct" end
+			if target ~= "_direct" and target ~= "_blackhole" then
+				log(2, api.i18n.translatef("Sing-Box/Xray shunt rule (%s) uses the proxy group.", s.remarks))
+			end
+		end
+	end)
+
+	-- 缓存只依赖生效的域名和上层列表，切换分流出口无需重新解析。
+	local domains = table.concat(rules, "\n")
+	if USE_GFW_LIST == "1" and CHN_LIST == "0" then
+		domains = domains:gsub("[^\r\n]+", function(line)
+			if line:match("^%s*geosite:[cC][nN]%s*$") then return "" end
+		end)
+	end
+	local inputs = {"shunt_host", USE_GEOVIEW or "0", domains}
+	local lists = {}
+	local function exclude_list(path)
+		if is_file_nonzero(path) then
+			table.insert(lists, path)
+			table.insert(inputs, api.md5_file(path))
+		end
+	end
+	exclude_list(file_vpslist)
+	if USE_BLOCK_LIST == "1" then exclude_list(file_block_host) end
+	if USE_DIRECT_LIST == "1" then exclude_list(file_direct_host) end
+	if USE_PROXY_LIST == "1" then exclude_list(file_proxy_host) end
+	if USE_GFW_LIST == "1" then exclude_list(RULES_PATH .. "/gfwlist") end
+	-- GFW 模式不启用中国列表组，仍需排除其中的域名，避免分流规则将其送入核心。
+	if CHN_LIST ~= "0" or USE_GFW_LIST == "1" then exclude_list(RULES_PATH .. "/chnlist") end
+	local shunt_geosite_flag = USE_GEOVIEW == "1" and domains:find("geosite:")
+	if shunt_geosite_flag then
+		local geo_stat = fs.stat(geosite_path)
+		table.insert(inputs, geosite_path .. ":" .. ((geo_stat and geo_stat.mtime) or 0) .. ":" .. ((geo_stat and geo_stat.size) or 0))
+	end
+	local md5 = api.md5_string(table.concat(inputs, "\0"))
+	if md5 == "" or not fs.access(shunt_file) or fs.readfile(md5_file) ~= md5 then
+		fs.mkdirr(cache_dir)
+		fs.unlink(md5_file)
+		local excluded, seen = {}, {}
+		for _, path in ipairs(lists) do
+			for line in io.lines(path) do
+				excluded[line:lower()] = true
+			end
+		end
+
+		local out = assert(io.open(shunt_file .. ".tmp", "w"))
+		local function add_domain(line)
+			local domain = api.get_std_domain(line):lower()
+			if domain == "" or seen[domain] then return end
+			-- 上层列表中的父域名也覆盖子域名，不能只比较完整字符串。
+			local suffix = domain
+			while suffix do
+				if excluded[suffix] then return end
+				suffix = suffix:match("^[^.]+%.(.+)$")
+			end
+			seen[domain] = true
+			out:write(domain, "\n")
+		end
+		local geosite, tags = {}, {}
+		for line in domains:gmatch("[^\r\n]+") do
+			if not line:find("#") and not line:find("regexp:") and not line:find("ext:") and not line:find("rule-set:") and not line:find("rs:") then
+				if line:find("geosite:") then
+					local tag = line:match(":([^:]+)$")
+					if tag then insert_unique(geosite, tag, tags) end
+				else
+					add_domain(line:match("domain:(.+)$") or line:match("full:(.+)$") or line)
+				end
+			end
+		end
+		local success = true
+		if USE_GEOVIEW == "1" and #geosite > 0 then
+			local geo_file = shunt_file .. ".geo"
+			fs.unlink(geo_file)
+			local code, err = get_geosite(table.concat(geosite, ","), geo_file)
+			if code == 0 then
+				if fs.access(geo_file) then
+					for line in io.lines(geo_file) do add_domain(line) end
+				end
+				log(2, api.i18n.translate("Parsed Geosite entries for the shunt node."))
+			else
+				success = false
+				log(2, api.i18n.translatef("Failed to parse Geosite entries for the shunt node: %s", err))
+			end
+			fs.unlink(geo_file)
+		end
+		assert(out:close())
+		assert(os.rename(shunt_file .. ".tmp", shunt_file))
+		if success and md5 ~= "" then fs.writefile(md5_file, md5) end
+	elseif shunt_geosite_flag then
+		log(2, api.i18n.translatef("Using cached Geosite results for [%s].", api.i18n.translate("Shunt node")))
 	end
 end
 
@@ -876,7 +901,7 @@ table.insert(config_lines, "")
 table.insert(config_lines, "# ── 域名集注册 (domain-set) ──")
 if USE_BLOCK_LIST == "1" and is_file_nonzero(file_block_host) then
 	if block_geosite_flag then
-		log("  - [屏蔽列表] Geosite 使用缓存结果，跳过重复解析")
+		log(2, api.i18n.translatef("Using cached Geosite results for [%s].", api.i18n.translate("Block List")))
 	end
 	table.insert(config_lines, string.format("domain-set -name %s -file %s", "psw-block", file_block_host))
 end
@@ -888,7 +913,7 @@ if is_file_nonzero(file_vpslist) then
 end
 if USE_DIRECT_LIST == "1" and is_file_nonzero(file_direct_host) then
 	if direct_geosite_flag then
-		log("  - [直连列表] Geosite 使用缓存结果，跳过重复解析")
+		log(2, api.i18n.translatef("Using cached Geosite results for [%s].", api.i18n.translate("Direct List")))
 	end
 	table.insert(config_lines, string.format("domain-set -name %s -file %s", "psw-directlist", file_direct_host))
 end
@@ -897,31 +922,21 @@ if CHN_LIST ~= "0" and is_file_nonzero(RULES_PATH .. "/chnlist") then
 end
 if USE_PROXY_LIST == "1" and is_file_nonzero(file_proxy_host) then
 	if proxy_geosite_flag then
-		log("  - [代理列表] Geosite 使用缓存结果，跳过重复解析")
+		log(2, api.i18n.translatef("Using cached Geosite results for [%s].", api.i18n.translate("Proxy List")))
 	end
 	table.insert(config_lines, string.format("domain-set -name %s -file %s", "psw-proxylist", file_proxy_host))
 end
 if USE_GFW_LIST == "1" and is_file_nonzero(RULES_PATH .. "/gfwlist") then
 	table.insert(config_lines, string.format("domain-set -name %s -file %s", "psw-gfwlist", RULES_PATH .. "/gfwlist"))
 end
-if IS_SHUNT_NODE and not only_global then
-	if SPLIT_SHUNT == "1" then
-		for _, rdata in ipairs(split_rules_list) do
-			if is_file_nonzero(rdata.host_file) then
-				table.insert(config_lines, string.format("domain-set -name %s -file %s", "psw-shunt-" .. rdata.name, rdata.host_file))
-			end
-		end
-	else
-		if is_file_nonzero(shunt_direct_host) then
-			table.insert(config_lines, string.format("domain-set -name %s -file %s", "psw-shunt-direct", shunt_direct_host))
-		end
-		if is_file_nonzero(shunt_proxy_host) then
-			table.insert(config_lines, string.format("domain-set -name %s -file %s", "psw-shunt-proxy", shunt_proxy_host))
-		end
-		if is_file_nonzero(shunt_black_host) then
-			table.insert(config_lines, string.format("domain-set -name %s -file %s", "psw-shunt-black", shunt_black_host))
+if IS_SHUNT_NODE and SPLIT_SHUNT == "1" and not only_global then
+	for _, rdata in ipairs(split_rules_list) do
+		if is_file_nonzero(rdata.host_file) then
+			table.insert(config_lines, string.format("domain-set -name %s -file %s", "psw-shunt-" .. rdata.name, rdata.host_file))
 		end
 	end
+elseif IS_SHUNT_NODE and USE_SHUNT_RULES and shunt_file and is_file_nonzero(shunt_file) then
+	table.insert(config_lines, string.format("domain-set -name %s -file %s", "psw-shunt", shunt_file))
 end
 
 -- ════════════════════════════════════════════════════════════
@@ -968,7 +983,7 @@ if DEFAULT_DNS_GROUP then
 		domain_rules_str = domain_rules_str .. (LOCAL_EXTEND_ARG ~= "" and " " .. LOCAL_EXTEND_ARG or "")
 	end
 	table.insert(config_lines, domain_rules_str)
-	log(string.format("  - 默认 DNS 分组：%s", DEFAULT_DNS_GROUP == AUTO_GROUP and "智能双轨决策(passwall_auto)" or DEFAULT_DNS_GROUP))
+	log(2, api.i18n.translatef("Default DNS group: %s", DEFAULT_DNS_GROUP == AUTO_GROUP and api.i18n.translate("Auto") or DEFAULT_DNS_GROUP))
 end
 
 -- (7.2) 中国域名表 (chnlist)
@@ -979,7 +994,7 @@ if CHN_LIST ~= "0" and is_file_nonzero(RULES_PATH .. "/chnlist") then
 		local domain_rules_str = string.format("domain-rules /domain-set:%s/ %s %s %s", domain_set_name, LOCAL_GROUP and "-nameserver " .. LOCAL_GROUP or "", set_type, table.concat(sets, ","))
 		domain_rules_str = domain_rules_str .. (LOCAL_EXTEND_ARG ~= "" and " " .. LOCAL_EXTEND_ARG or "")
 		table.insert(config_lines, domain_rules_str)
-		log(string.format("  - 中国域名表(chnlist)使用分组：%s", LOCAL_GROUP or "默认"))
+		log(2, api.i18n.translatef("China domains (chnlist) use group: %s", LOCAL_GROUP or api.i18n.translate("Default")))
 	elseif CHN_LIST == "proxy" then
 		local sets = { "#4:" .. setflag .. "psw_chn" }
 		if NO_PROXY_IPV6 == "1" then
@@ -988,88 +1003,73 @@ if CHN_LIST ~= "0" and is_file_nonzero(RULES_PATH .. "/chnlist") then
 			table.insert(sets, "#6:" .. setflag .. "psw_chn6")
 			table.insert(config_lines, string.format("domain-rules /domain-set:%s/ -nameserver %s -speed-check-mode none%s -d no %s %s", domain_set_name, REMOTE_GROUP, get_remote_rule_extra(), set_type, table.concat(sets, ",")))
 		end
-		log(string.format("  - 中国域名表(chnlist)使用分组：%s", REMOTE_GROUP or "默认"))
+		log(2, api.i18n.translatef("China domains (chnlist) use group: %s", REMOTE_GROUP or api.i18n.translate("Default")))
 	end
 end
 
--- (7.3) 分流节点规则 (按 UCI 优先级从低到高逆序输出，确保排在前面的分流规则拥有更高覆盖优先级)
-if IS_SHUNT_NODE and not only_global then
+-- (7.3) 分流节点规则 (SPLIT_SHUNT=1 按 UCI 优先级逆序输出；SPLIT_SHUNT=0 对齐上游 e8429cab 补充表)
+if IS_SHUNT_NODE and SPLIT_SHUNT == "1" and not only_global then
 	local direct_target_sets = (CHN_LIST == "direct")
 		and { "#4:" .. setflag .. "psw_chn", "#6:" .. setflag .. "psw_chn6" }
 		or  { "#4:" .. setflag .. "psw_white", "#6:" .. setflag .. "psw_white6" }
 	local shunt_target_sets = { "#4:" .. setflag .. "psw_shunt", "#6:" .. setflag .. "psw_shunt6" }
 
-	if SPLIT_SHUNT == "1" then
-		for i = #split_rules_list, 1, -1 do
-			local rdata = split_rules_list[i]
-			if is_file_nonzero(rdata.host_file) then
-				local domain_set_name = "psw-shunt-" .. rdata.name
-				if rdata.resolved_group == "blackhole" then
-					table.insert(config_lines, string.format("domain-rules /domain-set:%s/ -a #", domain_set_name))
-				elseif rdata.resolved_group == (LOCAL_GROUP or "cn") then
-					local sets = (rdata.node_id == "_direct") and direct_target_sets or shunt_target_sets
-					local extend = LOCAL_EXTEND_ARG
-					if rdata.serve_expired == "1" or rdata.serve_expired == "yes" then
-						extend = extend:gsub("%s*%-no%-serve%-expired", "")
-					elseif rdata.serve_expired == "0" or rdata.serve_expired == "no" then
-						if not extend:find("%-no%-serve%-expired") then
-							extend = extend .. " -no-serve-expired"
-						end
+	for i = #split_rules_list, 1, -1 do
+		local rdata = split_rules_list[i]
+		if is_file_nonzero(rdata.host_file) then
+			local domain_set_name = "psw-shunt-" .. rdata.name
+			if rdata.resolved_group == "blackhole" then
+				table.insert(config_lines, string.format("domain-rules /domain-set:%s/ -a #", domain_set_name))
+			elseif rdata.resolved_group == (LOCAL_GROUP or "cn") then
+				local sets = (rdata.node_id == "_direct") and direct_target_sets or shunt_target_sets
+				local extend = LOCAL_EXTEND_ARG
+				if rdata.serve_expired == "1" or rdata.serve_expired == "yes" then
+					extend = extend:gsub("%s*%-no%-serve%-expired", "")
+				elseif rdata.serve_expired == "0" or rdata.serve_expired == "no" then
+					if not extend:find("%-no%-serve%-expired") then
+						extend = extend .. " -no-serve-expired"
 					end
-					if rdata.force_ipv4 == "1" then
-						extend = extend:gsub("%s*%-address%s+%S+", "") .. " -address #6"
-					elseif rdata.force_ipv4 == "0" then
-						extend = extend:gsub("%s*%-address%s+#6", "")
-					end
-					local domain_rules_str = string.format("domain-rules /domain-set:%s/ %s %s %s%s",
-						domain_set_name,
-						LOCAL_GROUP and ("-nameserver " .. LOCAL_GROUP) or "",
-						set_type,
-						table.concat(sets, ","),
-						extend ~= "" and (" " .. extend) or "")
-					table.insert(config_lines, domain_rules_str)
-				else
-					local expired_rule = ""
-					local extra = get_remote_rule_extra()
-					if rdata.serve_expired == "1" or rdata.serve_expired == "yes" then
-						expired_rule = ""
-						extra = extra:gsub("%s*%-no%-serve%-expired", "")
-					elseif rdata.serve_expired == "0" or rdata.serve_expired == "no" then
-						extra = extra:gsub("%s*%-no%-serve%-expired", "")
-						expired_rule = " -no-serve-expired"
-					end
-					local rule_ipv6
-					if rdata.force_ipv4 == "1" then
-						rule_ipv6 = " -address #6"
-					elseif rdata.force_ipv4 == "0" then
-						rule_ipv6 = " -d no"
-					else
-						rule_ipv6 = (NO_PROXY_IPV6 == "1") and " -address #6" or " -d no"
-					end
-					table.insert(config_lines, string.format("domain-rules /domain-set:%s/ -nameserver %s -speed-check-mode none%s%s%s %s %s",
-						domain_set_name, REMOTE_GROUP, expired_rule, extra, rule_ipv6, set_type, table.concat(shunt_target_sets, ",")))
 				end
+				if rdata.force_ipv4 == "1" then
+					extend = extend:gsub("%s*%-address%s+%S+", "") .. " -address #6"
+				elseif rdata.force_ipv4 == "0" then
+					extend = extend:gsub("%s*%-address%s+#6", "")
+				end
+				local domain_rules_str = string.format("domain-rules /domain-set:%s/ %s %s %s%s",
+					domain_set_name,
+					LOCAL_GROUP and ("-nameserver " .. LOCAL_GROUP) or "",
+					set_type,
+					table.concat(sets, ","),
+					extend ~= "" and (" " .. extend) or "")
+				table.insert(config_lines, domain_rules_str)
+			else
+				local expired_rule = ""
+				local extra = get_remote_rule_extra()
+				if rdata.serve_expired == "1" or rdata.serve_expired == "yes" then
+					expired_rule = ""
+					extra = extra:gsub("%s*%-no%-serve%-expired", "")
+				elseif rdata.serve_expired == "0" or rdata.serve_expired == "no" then
+					extra = extra:gsub("%s*%-no%-serve%-expired", "")
+					expired_rule = " -no-serve-expired"
+				end
+				local rule_ipv6
+				if rdata.force_ipv4 == "1" then
+					rule_ipv6 = " -address #6"
+				elseif rdata.force_ipv4 == "0" then
+					rule_ipv6 = " -d no"
+				else
+					rule_ipv6 = (NO_PROXY_IPV6 == "1") and " -address #6" or " -d no"
+				end
+				table.insert(config_lines, string.format("domain-rules /domain-set:%s/ -nameserver %s -speed-check-mode none%s%s%s %s %s",
+					domain_set_name, REMOTE_GROUP, expired_rule, extra, rule_ipv6, set_type, table.concat(shunt_target_sets, ",")))
 			end
 		end
-	else
-		if is_file_nonzero(shunt_proxy_host) then
-			local rule_ipv6 = (NO_PROXY_IPV6 == "1") and " -address #6" or " -d no"
-			table.insert(config_lines, string.format("domain-rules /domain-set:%s/ -nameserver %s -speed-check-mode none%s%s %s %s",
-				"psw-shunt-proxy", REMOTE_GROUP, get_remote_rule_extra(), rule_ipv6, set_type, table.concat(shunt_target_sets, ",")))
-		end
-		if is_file_nonzero(shunt_direct_host) then
-			local domain_rules_str = string.format("domain-rules /domain-set:%s/ %s %s %s%s",
-				"psw-shunt-direct",
-				LOCAL_GROUP and ("-nameserver " .. LOCAL_GROUP) or "",
-				set_type,
-				table.concat(direct_target_sets, ","),
-				LOCAL_EXTEND_ARG ~= "" and (" " .. LOCAL_EXTEND_ARG) or "")
-			table.insert(config_lines, domain_rules_str)
-		end
-		if is_file_nonzero(shunt_black_host) then
-			table.insert(config_lines, string.format("domain-rules /domain-set:%s/ -a #", "psw-shunt-black"))
-		end
 	end
+elseif IS_SHUNT_NODE and USE_SHUNT_RULES and shunt_file and is_file_nonzero(shunt_file) then
+	local shunt_target_sets = { "#4:" .. setflag .. "psw_shunt", "#6:" .. setflag .. "psw_shunt6" }
+	local rule_ipv6 = (NO_PROXY_IPV6 == "1") and " -address #6" or " -d no"
+	table.insert(config_lines, string.format("domain-rules /domain-set:%s/ -nameserver %s -speed-check-mode none%s%s %s %s",
+		"psw-shunt", REMOTE_GROUP, get_remote_rule_extra(), rule_ipv6, set_type, table.concat(shunt_target_sets, ",")))
 end
 
 -- (7.4) 防火墙域名表 (gfwlist)
@@ -1082,7 +1082,7 @@ if USE_GFW_LIST == "1" and is_file_nonzero(RULES_PATH .. "/gfwlist") then
 		table.insert(sets, "#6:" .. setflag .. "psw_gfw6")
 		table.insert(config_lines, string.format("domain-rules /domain-set:%s/ -nameserver %s -speed-check-mode none%s -d no %s %s", domain_set_name, REMOTE_GROUP, get_remote_rule_extra(), set_type, table.concat(sets, ",")))
 	end
-	log(string.format("  - 防火墙域名表(gfwlist)使用分组：%s", REMOTE_GROUP or "默认"))
+	log(2, api.i18n.translatef("Blocked domains (gfwlist) use group: %s", REMOTE_GROUP or api.i18n.translate("Default")))
 end
 
 -- (7.5) 代理域名表 (blacklist)
@@ -1095,7 +1095,7 @@ if USE_PROXY_LIST == "1" and is_file_nonzero(file_proxy_host) then
 		table.insert(sets, "#6:" .. setflag .. "psw_black6")
 		table.insert(config_lines, string.format("domain-rules /domain-set:%s/ -nameserver %s -speed-check-mode none%s -d no %s %s", domain_set_name, REMOTE_GROUP, get_remote_rule_extra(), set_type, table.concat(sets, ",")))
 	end
-	log(string.format("  - 代理域名表(blacklist)使用分组：%s", REMOTE_GROUP or "默认"))
+	log(2, api.i18n.translatef("Proxy domains (blacklist) use group: %s", REMOTE_GROUP or api.i18n.translate("Default")))
 end
 
 -- (7.6) 域名白名单 (whitelist)
@@ -1104,7 +1104,7 @@ if USE_DIRECT_LIST == "1" and is_file_nonzero(file_direct_host) then
 	local domain_rules_str = string.format("domain-rules /domain-set:%s/ %s %s %s", "psw-directlist", LOCAL_GROUP and "-nameserver " .. LOCAL_GROUP or "", set_type, table.concat(sets, ","))
 	domain_rules_str = domain_rules_str .. (LOCAL_EXTEND_ARG ~= "" and " " .. LOCAL_EXTEND_ARG or "")
 	table.insert(config_lines, domain_rules_str)
-	log(string.format("  - 域名白名单(whitelist)使用分组：%s", LOCAL_GROUP or "默认"))
+	log(2, api.i18n.translatef("Direct domains (whitelist) use group: %s", LOCAL_GROUP or api.i18n.translate("Default")))
 end
 
 -- (7.7) 屏蔽列表 (blocklist)
@@ -1115,18 +1115,28 @@ if is_file_nonzero("/etc/smartdns/domain-block.list") then
 	table.insert(config_lines, "domain-rules /domain-set:psw-smartdns-block/ -a #")
 end
 
--- (7.8) 节点域名列表 (vpslist - 最高优先级免代理保护)
+-- (7.8) 节点域名列表 (vpslist - 最高优先级免代理保护；对齐上游 107cfc6f/aca51fff BYPASS_NODE 与 30s TTL)
 if is_file_nonzero(file_vpslist) then
 	local target_group = VPS_GROUP or LOCAL_GROUP
-	local sets = { "#4:" .. setflag .. "psw_vps", "#6:" .. setflag .. "psw_vps6" }
-	local domain_rules_str = string.format("domain-rules /domain-set:%s/ %s %s %s", "psw-vpslist", target_group and "-nameserver " .. target_group or "", set_type, table.concat(sets, ","))
+	local domain_rules_str = string.format("domain-rules /domain-set:%s/ %s", "psw-vpslist", target_group and "-nameserver " .. target_group or "")
 	if target_group == "passwall_vps" then
 		domain_rules_str = domain_rules_str .. " -speed-check-mode none -d no"
 	elseif LOCAL_EXTEND_ARG ~= "" then
 		domain_rules_str = domain_rules_str .. " " .. LOCAL_EXTEND_ARG
 	end
+	if not domain_rules_str:find("%-rr%-ttl%-max") then
+		domain_rules_str = domain_rules_str .. " -rr-ttl-max 30"
+	end
+	if not domain_rules_str:find("%-no%-serve%-expired") then
+		domain_rules_str = domain_rules_str .. " -no-serve-expired"
+	end
+	local BYPASS_NODE = api.get_cache_var("BYPASS_NODE") or "1"
+	if BYPASS_NODE ~= "0" then
+		local sets = { "#4:" .. setflag .. "psw_vps", "#6:" .. setflag .. "psw_vps6" }
+		domain_rules_str = domain_rules_str .. " " .. set_type .. " " .. table.concat(sets, ",")
+	end
 	table.insert(config_lines, domain_rules_str)
-	log(string.format("  - 节点列表中的域名(vpslist)使用分组：%s", target_group or "默认"))
+	log(2, api.i18n.translatef("Node domains (vpslist) use group: %s", target_group or api.i18n.translate("Default")))
 end
 
 -- 用户自定义扩展配置插槽
@@ -1152,7 +1162,7 @@ end
 		fs.symlink(TMP_CONF_FILE, SMARTDNS_CONF)
 	end
 	if DNS_REDIRECT then
-		log("  - SmartDNS 已作为系统 DNS 重定向直接承载！")
+		log(2, api.i18n.translate("SmartDNS is active as the direct system DNS redirect target!"))
 	else
-		log("  - SmartDNS 已作为上游启动！")
+		log(2, api.i18n.translate("SmartDNS is started as upstream resolver!"))
 	end

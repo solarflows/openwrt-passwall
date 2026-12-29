@@ -653,14 +653,14 @@ ln_run_exec() {
 		if [ -n "${persist_log_path}" ]; then
 			mkdir -p "${persist_log_path}"
 			log_file="${persist_log_path}/passwall_global_${ln_name}_$(date '+%F').log"
-			echolog_date "记录到持久性日志文件：${log_file}"
+			log_i18n 0 "Recording to persistent log file: %s" "${log_file}"
 			"$file_func" "$@" >> "${log_file}" 2>&1 &
 			pid=$!
 			output="${log_file}"
 			sys_log=0
 		fi
 		if [ "${sys_log}" = "1" ]; then
-			echolog_date "记录 ${ln_name}_global 到系统日志"
+			log_i18n 0 "Recording %s_global to system log" "${ln_name}"
 			"$file_func" "$@" 2>&1 | logger -t "PASSWALL_global_${ln_name}" &
 			pid=$!
 		fi

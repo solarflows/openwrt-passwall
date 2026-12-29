@@ -1343,7 +1343,7 @@ start_dns() {
 	}
 
 	[ "${DNS_SHUNT}" = "smartdns-shared" ] && {
-		start_smartdns_shared
+		start_smartdns_shared "${use_shunt_rules}"
 	}
 
 	[ "${DNS_SHUNT}" = "chinadns-ng" ] && [ -n "$(first_type chinadns-ng)" ] && {
@@ -2011,9 +2011,10 @@ get_local_dns() {
 }
 
 start_smartdns_shared() {
+	local use_shunt_rules="${1:-0}"
 	if ! command -v smartdns >/dev/null 2>&1 && [ -z "$(first_type smartdns)" ]; then
 		DNS_SHUNT="dnsmasq"
-		echolog_date "  * 未安装SmartDNS，默认使用Dnsmasq进行域名解析！"
+		log_i18n 2 "SmartDNS is not installed. Using Dnsmasq for DNS resolution."
 		return 1
 	fi
 
@@ -2045,18 +2046,18 @@ start_smartdns_shared() {
 	local vps_group=""
 	if [ "${smartdns_vps_group}" = "1" ]; then
 		vps_group="passwall_vps"
-		echolog_date "  - 节点列表 DNS：使用 SmartDNS 专属直连组(${vps_group})"
+		log_i18n 1 "Node list DNS: using dedicated SmartDNS direct group (%s)" "${vps_group}"
 	else
 		vps_group="${group_domestic:-direct}"
-		echolog_date "  - 节点列表 DNS：复用 SmartDNS 国内直连分组(${vps_group})"
+		log_i18n 1 "Node list DNS: reusing SmartDNS domestic direct group (%s)" "${vps_group}"
 	fi
 
-	echolog_date "  - 域名解析：使用 SmartDNS 系统共享/单进程优化模式，请确保主系统 SmartDNS 正常运行。"
+	log_i18n 1 "DNS resolution: using SmartDNS system shared/single-process optimized mode; ensure host SmartDNS is running."
 	china_ng_listen="127.0.0.1#${SMARTDNS_LISTEN_PORT}"
 	if [ "${DNS_REDIRECT}" = "1" ]; then
-		echolog_date "  - DNS 重定向 -> SmartDNS(${china_ng_listen})，直连 DNS -> 国内分组(${group_domestic})"
+		log_i18n 1 "DNS redirect -> SmartDNS (%s), direct DNS -> domestic group (%s)" "${china_ng_listen}" "${group_domestic}"
 	else
-		echolog_date "  - SmartDNS(127.0.0.1#${SMARTDNS_LOCAL_PORT}) -> 节点/国内分组，SmartDNS(${china_ng_listen}) -> Dnsmasq"
+		log_i18n 1 "SmartDNS (127.0.0.1#%s) -> node/domestic group, SmartDNS (%s) -> Dnsmasq" "${SMARTDNS_LOCAL_PORT}" "${china_ng_listen}"
 	fi
 	china_ng_listen="${china_ng_listen},::1#${SMARTDNS_LISTEN_PORT}"
 
@@ -2069,11 +2070,11 @@ start_smartdns_shared() {
 		-REMOTE_DNS "${smartdns_remote_dns}" -DNS_MODE "${DNS_MODE:-socks}" -TUN_DNS "${TUN_DNS}" \
 		-USE_DIRECT_LIST "${USE_DIRECT_LIST}" -USE_PROXY_LIST "${USE_PROXY_LIST}" -USE_BLOCK_LIST "${USE_BLOCK_LIST}" \
 		-USE_GFW_LIST "${USE_GFW_LIST}" -CHN_LIST "${CHN_LIST}" \
-		-NODE "${NODE}" -DEFAULT_PROXY_MODE "${TCP_PROXY_MODE}" -NO_PROXY_IPV6 "${FILTER_PROXY_IPV6:-0}" -NFTFLAG "${nftflag:-0}" \
+		-NODE "${NODE}" -DEFAULT_PROXY_MODE "${TCP_PROXY_MODE}" -USE_SHUNT_RULES "${use_shunt_rules}" -NO_PROXY_IPV6 "${FILTER_PROXY_IPV6:-0}" -NFTFLAG "${nftflag:-0}" \
 		-SUBNET "${subnet_ip:-0}" -NO_LOGIC_LOG "${NO_LOGIC_LOG:-0}" \
 		-NO_IP_ALIAS "${smartdns_no_ip_alias:-1}" -CACHE_MODE "${smartdns_cache_mode:-300}" -NO_RULE_ADDR "${smartdns_no_rule_addr:-1}" \
 		-SPLIT_SHUNT "${smartdns_split_shunt:-0}" -SERVE_EXPIRED "${smartdns_serve_expired:-1}" || {
-		echolog_date "  * SmartDNS 配置生成失败！"
+		log_i18n 2 "Failed to generate the SmartDNS configuration."
 		return 1
 	}
 

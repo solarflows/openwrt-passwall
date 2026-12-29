@@ -107,24 +107,26 @@ jobs:
           # 1. Shell script syntax verification
           for f in $(git ls-files "*.sh"); do
             if ! bash -n "$f"; then
-              echo "::warning title=Quality Gate::Shell syntax validation failed on $f"
+              echo "::error title=Quality Gate::Shell syntax validation failed on $f"
               GATE_FAILED=true
             fi
           done
 
-          # 2. Lua script syntax parsing
-          python3 -c "
-          import subprocess, sys
-          files = subprocess.check_output(['git', 'ls-files', '*.lua'], text=True).splitlines()
-          for f in files:
-              with open(f, 'r', encoding='utf-8', errors='replace') as fp:
-                  text = fp.read()
-          " || { echo "::warning title=Quality Gate::Lua syntax sanity check failed"; GATE_FAILED=true; }
+          # 2. Lua 5.1 syntax verification via authoritative luac5.1 compiler
+          if ! command -v luac5.1 >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq lua5.1
+          fi
+          for f in $(git ls-files "*.lua"); do
+            if ! luac5.1 -p "$f"; then
+              echo "::error title=Quality Gate::Lua 5.1 syntax validation failed on $f"
+              GATE_FAILED=true
+            fi
+          done
 
           # 3. Assert downstream core features existence
           for sig in "psw_custom" "smartdns-shared" "get_node_fingerprint"; do
             if ! grep -rq "$sig" luci-app-passwall/; then
-              echo "::warning title=Quality Gate::Missing custom feature signature: $sig"
+              echo "::error title=Quality Gate::Missing custom feature signature: $sig"
               GATE_FAILED=true
             fi
           done

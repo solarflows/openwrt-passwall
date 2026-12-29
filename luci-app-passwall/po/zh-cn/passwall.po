@@ -3005,3 +3005,61 @@ msgstr "订阅转换：检测到 Clash 订阅，正在转换……"
 
 msgid "Subscription conversion: discard node %s, conversion failed."
 msgstr "订阅转换：丢弃节点 %s，转换失败。"
+
+# Custom downstream log strings
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Node list DNS: using dedicated SmartDNS direct group (%s)"
+msgstr "节点列表 DNS：使用 SmartDNS 专属直连组(%s)"
+
+msgid "Node list DNS: reusing SmartDNS domestic direct group (%s)"
+msgstr "节点列表 DNS：复用 SmartDNS 国内直连分组(%s)"
+
+msgid "DNS resolution: using SmartDNS system shared/single-process optimized mode; ensure host SmartDNS is running."
+msgstr "域名解析：使用 SmartDNS 系统共享/单进程优化模式，请确保主系统 SmartDNS 正常运行。"
+
+msgid "DNS redirect -> SmartDNS (%s), direct DNS -> domestic group (%s)"
+msgstr "DNS 重定向 -> SmartDNS(%s)，直连 DNS -> 国内分组(%s)"
+
+msgid "SmartDNS (127.0.0.1#%s) -> node/domestic group, SmartDNS (%s) -> Dnsmasq"
+msgstr "SmartDNS(127.0.0.1#%s) -> 节点/国内分组，SmartDNS(%s) -> Dnsmasq"
+
+msgid "Recording to persistent log file: %s"
+msgstr "记录到持久性日志文件：%s"
+
+msgid "Recording %s_global to system log"
+msgstr "记录 %s_global 到系统日志"
+
+msgid "Discard filter node: %s [%s], reason: matched keyword filter rule."
+msgstr "丢弃过滤节点：%s 节点，%s，原因：匹配到关键字过滤规则"
+
+msgid "Discard filter node: %s [%s], reason: invalid physical network address or port (loopback/unspecified/invalid)."
+msgstr "丢弃过滤节点：%s 节点，%s，原因：无效物理网络地址或端口 (回环/全零/非法端口/非法地址)"
+
+msgid "Subscription: [%s] Physical outbound configuration unchanged, skipping node rewrite and service restart."
+msgstr "订阅:【%s】物理出站配置未发生变动，跳过节点重写与服务重启。"
+
+msgid "Sing-Box/Xray shunt rule (%s) uses group: %s"
+msgstr "Sing-Box/Xray分流规则(%s)使用分组：%s"
+
+msgid "China domains (chnlist) use group: %s"
+msgstr "中国域名表(chnlist)使用分组：%s"
+
+msgid "Blocked domains (gfwlist) use group: %s"
+msgstr "防火墙域名表(gfwlist)使用分组：%s"
+
+msgid "Proxy domains (blacklist) use group: %s"
+msgstr "代理域名表(blacklist)使用分组：%s"
+
+msgid "Direct domains (whitelist) use group: %s"
+msgstr "域名白名单(whitelist)使用分组：%s"
+
+msgid "Node domains (vpslist) use group: %s"
+msgstr "节点列表中的域名(vpslist)使用分组：%s"
+
+msgid "SmartDNS is active as the direct system DNS redirect target!"
+msgstr "SmartDNS 已作为系统 DNS 重定向直接承载！"
+
+msgid "SmartDNS is started as upstream resolver!"
+msgstr "SmartDNS 已作为上游启动！"
