@@ -76,11 +76,15 @@ if not api.is_finded("geoview") then
 	USE_GEOVIEW = "0"
 end
 
-local function log(...)
+local function log(first, ...)
 	if NO_LOGIC_LOG == "1" then
 		return
 	end
-	api.log(...)
+	if type(first) == "number" then
+		api.log(first, ...)
+	else
+		api.echolog_date(first, ...)
+	end
 end
 
 local function is_file_nonzero(path)
