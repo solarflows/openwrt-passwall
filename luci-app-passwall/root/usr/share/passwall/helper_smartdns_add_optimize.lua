@@ -47,7 +47,8 @@ local function get_remote_rule_extra()
 		extra = extra .. " -no-ip-alias"
 	end
 	if IS_SHUNT_NODE or CACHE_MODE == "nocache" then
-		extra = extra .. " -no-cache"
+		-- 对齐上游 899c9be1：保留上游短 TTL，避免被 SmartDNS 全局最小 TTL 拉长
+		extra = extra .. " -no-cache -rr-ttl-min 1"
 	elseif CACHE_MODE == "300" then
 		extra = extra .. " -rr-ttl-max 300"
 	elseif CACHE_MODE == "60" then
@@ -975,7 +976,11 @@ if DEFAULT_DNS_GROUP then
 		domain_rules_str = domain_rules_str .. " -speed-check-mode none -d no" .. get_remote_rule_extra()
 		domain_rules_str = domain_rules_str .. ((not (only_global and IS_SHUNT_NODE) and NO_PROXY_IPV6 == "1") and " -address #6" or "")
 	elseif DEFAULT_DNS_GROUP == AUTO_GROUP then
-		domain_rules_str = domain_rules_str .. " -speed-check-mode none -d no" .. get_remote_rule_extra()
+		local auto_extra = get_remote_rule_extra()
+		if not auto_extra:find("%-rr%-ttl%-min") then
+			auto_extra = auto_extra .. " -rr-ttl-min 1"
+		end
+		domain_rules_str = domain_rules_str .. " -speed-check-mode none -d no" .. auto_extra
 		if NO_PROXY_IPV6 == "1" then
 			domain_rules_str = domain_rules_str .. " -address #6"
 		end
