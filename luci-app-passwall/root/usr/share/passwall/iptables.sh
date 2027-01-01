@@ -13,6 +13,7 @@ IPSET_CHN="psw_chn"
 IPSET_BLACK="psw_black"
 IPSET_WHITE="psw_white"
 IPSET_BLOCK="psw_block"
+IPSET_CUSTOM="psw_custom"
 
 IPSET_LOCAL6="psw_local6"
 IPSET_WAN6="psw_wan6"
@@ -24,6 +25,7 @@ IPSET_CHN6="psw_chn6"
 IPSET_BLACK6="psw_black6"
 IPSET_WHITE6="psw_white6"
 IPSET_BLOCK6="psw_block6"
+IPSET_CUSTOM6="psw_custom6"
 
 # ASCII code for PSW1.Use whatever,just not the same.
 # Keep the 0x00ff0000 field clear to avoid Tailscale connmark restoration.
@@ -46,6 +48,8 @@ FAKE_IP_6="2001:2::/48"
 
 USE_GEOVIEW=0
 EXCLUDE_VPSIP="^(0\.0\.0\.0|127\.0\.0\.1|1\.1\.1\.1|1\.1\.1\.2|8\.8\.8\.8|8\.8\.4\.4|9\.9\.9\.9)$"
+[ -z "$(command -v config_n_get)" ] && . "$UTILS_PATH"
+CUSTOM_PROXY=$(config_n_get @global_optimize[0] custom_proxy $(config_n_get @global[0] custom_proxy 0))
 
 factor() {
 	if [ -z "$1" ] || [ -z "$2" ]; then
@@ -918,6 +922,7 @@ add_firewall_rule() {
 	ipset -! create $IPSET_BLACK nethash maxelem 1048576 timeout 172800
 	ipset -! create $IPSET_WHITE nethash maxelem 1048576 timeout 172800
 	ipset -! create $IPSET_BLOCK nethash maxelem 1048576 timeout 172800
+	[ "$CUSTOM_PROXY" = "1" ] && ipset -! create $IPSET_CUSTOM nethash maxelem 1048576 timeout 172800
 
 	ipset -! create $IPSET_LOCAL6 nethash family inet6 maxelem 1048576
 	ipset -! create $IPSET_WAN6 nethash family inet6 maxelem 1048576
@@ -929,6 +934,7 @@ add_firewall_rule() {
 	ipset -! create $IPSET_BLACK6 nethash family inet6 maxelem 1048576 timeout 172800
 	ipset -! create $IPSET_WHITE6 nethash family inet6 maxelem 1048576 timeout 172800
 	ipset -! create $IPSET_BLOCK6 nethash family inet6 maxelem 1048576 timeout 172800
+	[ "$CUSTOM_PROXY" = "1" ] && ipset -! create $IPSET_CUSTOM6 nethash family inet6 maxelem 1048576 timeout 172800
 
 	cat $RULES_PATH/chnroute | tr -s '\n' | grep -v "^#" | sed -e "/^$/d" | sed -e "s/^/add $IPSET_CHN &/g" -e "s/$/ timeout 0/g" | ipset -! -R
 	cat $RULES_PATH/chnroute6 | tr -s '\n' | grep -v "^#" | sed -e "/^$/d" | sed -e "s/^/add $IPSET_CHN6 &/g" -e "s/$/ timeout 0/g" | ipset -! -R
@@ -1428,6 +1434,26 @@ add_firewall_rule() {
 		insert_rule_before "$ip6t_m" "OUTPUT" "mwan3" "$(comment mangle-OUTPUT-PSW) -m mark --mark ${FWMARK} -j RETURN"
 	}
 
+	# 优先代理目标集合 (Pre-ACL Priority Proxy)
+	[ "$CUSTOM_PROXY" = "1" ] && [ -n "$NODE" ] && {
+		if [ -n "${is_tproxy}" ]; then
+			$ipt_m -A PSW $(comment "CUSTOM_PROXY") -p tcp $(dst $IPSET_CUSTOM) -j PSW_RULE
+			$ipt_m -A PSW $(comment "CUSTOM_PROXY") -p tcp $(dst $IPSET_CUSTOM) $(REDIRECT $REDIR_PORT TPROXY)
+			$ipt_m -A PSW $(comment "CUSTOM_PROXY") -p udp $(dst $IPSET_CUSTOM) -j PSW_RULE
+			$ipt_m -A PSW $(comment "CUSTOM_PROXY") -p udp $(dst $IPSET_CUSTOM) $(REDIRECT $REDIR_PORT TPROXY)
+		else
+			$ipt_n -A PSW $(comment "CUSTOM_PROXY") -p tcp $(dst $IPSET_CUSTOM) $(REDIRECT $REDIR_PORT)
+			$ipt_m -A PSW $(comment "CUSTOM_PROXY") -p udp $(dst $IPSET_CUSTOM) -j PSW_RULE
+			$ipt_m -A PSW $(comment "CUSTOM_PROXY") -p udp $(dst $IPSET_CUSTOM) $(REDIRECT $REDIR_PORT TPROXY)
+		fi
+		[ "$PROXY_IPV6" = "1" ] && {
+			$ip6t_m -A PSW $(comment "CUSTOM_PROXY") -p tcp $(dst $IPSET_CUSTOM6) -j PSW_RULE
+			$ip6t_m -A PSW $(comment "CUSTOM_PROXY") -p tcp $(dst $IPSET_CUSTOM6) $(REDIRECT $REDIR_PORT TPROXY)
+			$ip6t_m -A PSW $(comment "CUSTOM_PROXY") -p udp $(dst $IPSET_CUSTOM6) -j PSW_RULE
+			$ip6t_m -A PSW $(comment "CUSTOM_PROXY") -p udp $(dst $IPSET_CUSTOM6) $(REDIRECT $REDIR_PORT TPROXY)
+		}
+	}
+
 	#  加载ACLS
 	load_acl
 
@@ -1559,6 +1585,9 @@ delete_ipset_batch() {
 	sets="$sets $IPSET_BLOCK $IPSET_BLOCK6"
 	sets="$sets $IPSET_WHITE $IPSET_WHITE6"
 
+	# 自研：特权优先分流集合独立追加在尾部，降低与上游集合列表改动的行邻接冲突
+	sets="$sets $IPSET_CUSTOM $IPSET_CUSTOM6"
+
 	batch=$(printf '%s\n' "$names" | awk -v sets="$sets" -v flush_sets="$1" '
 		BEGIN {
 			count = split(sets, names, " ")
@@ -1586,6 +1615,7 @@ del_firewall_rule() {
 	ip -6 rule del fwmark ${FWMARK} 2>/dev/null
 	ip -6 route del local ::/0 dev lo table 999 2>/dev/null
 
+	# 采用上游批处理：delete_ipset_batch 覆盖 psw_* 集合清理（含 psw_custom/psw_custom6），并带失败重试
 	if ! delete_ipset_batch "$1" 2>/dev/null && ! delete_ipset_batch "$1" 2>/dev/null; then
 		status=1
 	fi
@@ -1640,19 +1670,27 @@ start() {
 
 stop() {
 	[ -z "$(command -v log_i18n)" ] && . "$UTILS_PATH"
+	# 融合：上游 flush_sets 标志位驱动批处理 + 自研 fork_optimize 临时目录保护
 	local flush_sets=0
 	if [ "$(config_n_get @global[0] flush_set_on_reboot 0)" = "1" ] || [ "$(config_n_get @global[0] flush_set 0)" = "1" ]; then
 		flush_sets=1
 	fi
+	# 必须在 uci delete 前捕获用户显式点击「清空」的意图，否则删后读取恒为默认 0
+	local flush_set_flag=$(config_n_get @global[0] flush_set 0)
 	if del_firewall_rule "$flush_sets" && [ "$flush_sets" = "1" ]; then
+		# 集合清空由 del_firewall_rule → delete_ipset_batch(flush_sets=1) 统一完成，
+		# 按 ^psw_ 前缀删除全部 PassWall 集合（含 psw_custom/psw_custom6）。
 		log_i18n 0 "Clear %s." "IPSet"
 		uci -q delete ${CONFIG}.@global[0].flush_set
 		uci -q commit ${CONFIG}
-		rm -rf $TMP_PATH2/singbox*
-		rm -rf $TMP_PATH2/dnsmasq*
-		rm -rf $TMP_PATH2/geo_output
-		rm -rf $TMP_PATH2/geodata
-		rm -rf $TMP_PATH2/user_rules
+		# 自研 fork_optimize：仅在用户显式 flush_set 时清理临时目录，避免无谓的缓存丢弃
+		if [ "$flush_set_flag" = "1" ] || [ "$(config_n_get @global_optimize[0] fork_optimize 1)" != "1" ]; then
+			rm -rf $TMP_PATH2/singbox*
+			rm -rf $TMP_PATH2/dnsmasq*
+			rm -rf $TMP_PATH2/geo_output
+			rm -rf $TMP_PATH2/geodata
+			rm -rf $TMP_PATH2/user_rules
+		fi
 	fi
 	flush_include 2>/dev/null || :
 }

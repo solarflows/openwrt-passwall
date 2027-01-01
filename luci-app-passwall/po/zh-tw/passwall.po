@@ -2879,3 +2879,61 @@ msgstr "代理核心在 10 秒內未能監聽連接埠：%s。"
 
 msgid "Proxy core failed to start. Stopping the service."
 msgstr "代理核心啟動失敗，正在停止服務。"
+
+# Custom downstream log strings
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Node list DNS: using dedicated SmartDNS direct group (%s)"
+msgstr "節點清單 DNS：使用 SmartDNS 專屬直連組(%s)"
+
+msgid "Node list DNS: reusing SmartDNS domestic direct group (%s)"
+msgstr "節點清單 DNS：沿用 SmartDNS 國內直連分組(%s)"
+
+msgid "DNS resolution: using SmartDNS system shared/single-process optimized mode; ensure host SmartDNS is running."
+msgstr "網域解析：使用 SmartDNS 系統共用/單進程最佳化模式，請確保主系統 SmartDNS 正常運作。"
+
+msgid "DNS redirect -> SmartDNS (%s), direct DNS -> domestic group (%s)"
+msgstr "DNS 重新導向 -> SmartDNS(%s)，直連 DNS -> 國內分組(%s)"
+
+msgid "SmartDNS (127.0.0.1#%s) -> node/domestic group, SmartDNS (%s) -> Dnsmasq"
+msgstr "SmartDNS(127.0.0.1#%s) -> 節點/國內分組，SmartDNS(%s) -> Dnsmasq"
+
+msgid "Recording to persistent log file: %s"
+msgstr "記錄至持久性日誌檔案：%s"
+
+msgid "Recording %s_global to system log"
+msgstr "記錄 %s_global 至系統日誌"
+
+msgid "Discard filter node: %s [%s], reason: matched keyword filter rule."
+msgstr "捨棄過濾節點：%s 節點，%s，原因：符合關鍵字過濾規則"
+
+msgid "Discard filter node: %s [%s], reason: invalid physical network address or port (loopback/unspecified/invalid)."
+msgstr "捨棄過濾節點：%s 節點，%s，原因：無效實體網路位址或連接埠 (迴環/未指定/無效位址)"
+
+msgid "Subscription: [%s] Physical outbound configuration unchanged, skipping node rewrite and service restart."
+msgstr "訂閱:【%s】實體出站設定未變動，略過節點重寫與服務重新啟動。"
+
+msgid "Sing-Box/Xray shunt rule (%s) uses group: %s"
+msgstr "Sing-Box/Xray分流規則(%s)使用分組：%s"
+
+msgid "China domains (chnlist) use group: %s"
+msgstr "中國網域表(chnlist)使用分組：%s"
+
+msgid "Blocked domains (gfwlist) use group: %s"
+msgstr "防火牆網域表(gfwlist)使用分組：%s"
+
+msgid "Proxy domains (blacklist) use group: %s"
+msgstr "代理網域表(blacklist)使用分組：%s"
+
+msgid "Direct domains (whitelist) use group: %s"
+msgstr "網域白名單(whitelist)使用分組：%s"
+
+msgid "Node domains (vpslist) use group: %s"
+msgstr "節點清單中的網域(vpslist)使用分組：%s"
+
+msgid "SmartDNS is active as the direct system DNS redirect target!"
+msgstr "SmartDNS 已作為系統 DNS 重新導向直接承載！"
+
+msgid "SmartDNS is started as upstream resolver!"
+msgstr "SmartDNS 已作為上游啟動！"

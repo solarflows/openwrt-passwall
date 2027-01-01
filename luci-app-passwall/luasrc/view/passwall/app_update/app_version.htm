@@ -83,24 +83,29 @@ local com = self.com
 		setButtonDisabled(btn, false);
 		btn.value = retryText;
 
+		var ckeckDetailElm = document.getElementById(btn.id + '-detail');
+		if (!ckeckDetailElm) {
+			var app = btn.getAttribute('data-update-app');
+			var detailId = app === appname ? appname + '-check_btn' : '_' + app + '-check_btn';
+			ckeckDetailElm = document.getElementById(detailId + '-detail');
+		}
 		var app = btn.getAttribute('data-update-app');
-		var detailId = app === appname ? appname + '-check_btn' : '_' + app + '-check_btn';
-		var ckeckDetailElm = document.getElementById(detailId + '-detail');
 		if (app === appname && !checking && !errorMessage) errorMessage = unknownErrorText;
 		if (errorMessage && ckeckDetailElm) {
-			ckeckDetailElm.textContent = errorMessage
+			ckeckDetailElm.textContent = errorMessage;
 		}
 	}
 
-	function onBtnClick(btn, app) {
-		if (appInfoList[app] === undefined) {
-			checkUpdate(btn, app);
+	function onBtnClick(btn, app, channel) {
+		var key = channel ? app + '_' + channel : app;
+		if (appInfoList[key] === undefined) {
+			checkUpdate(btn, app, channel);
 		} else {
-			doUpdate(btn, app);
+			doUpdate(btn, app, channel);
 		}
 	}
 
-	function checkUpdate(btn, app) {
+	function checkUpdate(btn, app, channel) {
 		setButtonDisabled(btn, true);
 		btn.value = inProgressText;
 
@@ -110,16 +115,21 @@ local com = self.com
 		if (ckeckDetailElm) {
 			ckeckDetailElm.textContent = "";
 		}
-		XHR.get('<%=api.url("check_")%>' + app, {
+		var params = {
 			token: tokenStr,
 			arch: ''
-		}, function (x, json) {
+		};
+		if (channel) {
+			params.channel = channel;
+		}
+		XHR.get('<%=api.url("check_")%>' + app, params, function (x, json) {
 			removePageNotice();
+			var key = channel ? app + '_' + channel : app;
 			if (!json || json.code) {
-				appInfoList[app] = undefined;
+				appInfoList[key] = undefined;
 				onRequestError(btn, json && json.error, true);
 			} else {
-				appInfoList[app] = json;
+				appInfoList[key] = json;
 				if (json.has_update) {
 					setButtonDisabled(btn, false);
 					btn.value = clickToUpdateText;
@@ -138,7 +148,8 @@ local com = self.com
 				} else {
 					setButtonDisabled(btn, true);
 					btn.value = noUpdateText;
-					var forceBtn = document.getElementById('_' + app + '-force_btn');
+					var forceBtnId = channel ? '_' + app + '-force_' + channel + '_btn' : '_' + app + '-force_btn';
+					var forceBtn = document.getElementById(forceBtnId);
 					if (forceBtn) {
 						forceBtn.style.display = "inline";
 					}
@@ -147,9 +158,10 @@ local com = self.com
 		}, 300);
 	}
 
-	function doUpdate(btn, app) {
+	function doUpdate(btn, app, channel) {
 		if (luciUpdating || (app === appname && componentUpdates > 0)) return;
-		var appInfo = appInfoList[app];
+		var key = channel ? app + '_' + channel : app;
+		var appInfo = appInfoList[key] || appInfoList[app];
 		var assets = appInfo && (app === appname ? appInfo.packages : [appInfo.data]);
 		if (!assets || !assets.length) {
 			onRequestError(btn, updateFailedText);
@@ -227,7 +239,7 @@ local com = self.com
 					removePageNotice(app);
 					onRequestError(btn, json && (json.error || updateFailedText));
 				} else if (app === appname) {
-					installLuci(btn, appUpdateUrl, downloadId, assets.map(function (asset) { return { package_name: asset.package_name }; }));
+					installLuci(btn, appUpdateUrl, downloadId, assets.map(function (asset) { return { package_name: asset.package_name }; }), appInfo.has_update);
 				} else if (json.zip) {
 					btn.value = decompressioningText;
 					XHR.get(appUpdateUrl, {
@@ -265,7 +277,7 @@ local com = self.com
 			}
 		}, 300)
 	}
-	function installLuci(btn, url, id, packages) {
+	function installLuci(btn, url, id, packages, hasUpdate) {
 		btn.value = installingText;
 		var detail = document.getElementById(appname + '-check_btn-detail');
 		detail.textContent = installingNotice;
@@ -315,7 +327,7 @@ local com = self.com
 			}
 		};
 		request.send('token=' + encodeURIComponent(tokenStr) + '&task=install&id=' + encodeURIComponent(id) +
-			'&force=' + (appInfoList[appname].has_update ? '0' : '1') +
+			'&force=' + ((typeof hasUpdate === 'boolean' ? hasUpdate : (appInfoList[appname] && appInfoList[appname].has_update)) ? '0' : '1') +
 			'&packages=' + encodeURIComponent(JSON.stringify(packages)));
 	}
 
@@ -366,6 +378,11 @@ local com = self.com
 			<input class="btn cbi-button cbi-button-apply" type="button" id="_<%=api.appname%>-force_btn" data-update-app="<%=api.appname%>"
 				onclick="doUpdate(this, appname);" value="<%:Force update%>" style="display:none" />
 			<span id="<%=api.appname%>-check_btn-detail"></span>
+			<input class="btn cbi-button cbi-button-apply" type="button" id="<%=api.appname%>-check_canary_btn" data-update-app="<%=api.appname%>"
+				onclick="onBtnClick(this, appname, 'canary');" value="<%:Check Canary%>" />
+			<input class="btn cbi-button cbi-button-apply" type="button" id="_<%=api.appname%>-force_canary_btn" data-update-app="<%=api.appname%>"
+				onclick="doUpdate(this, appname, 'canary');" value="<%:Force update Canary%>" style="display:none;" />
+			<span id="<%=api.appname%>-check_canary_btn-detail"></span>
 		</div>
 	</div>
 </div>
